@@ -1,0 +1,96 @@
+server:
+  port: 8080
+  error:
+    # 讓 ResponseStatusException / @Valid 的錯誤訊息(中文提示)能回傳給前端顯示，
+    # 這是本機單人使用的工具，不是對外公開服務，訊息外洩風險可以接受
+    include-message: always
+    include-binding-errors: always
+
+spring:
+  config:
+    # 讀取 backend/.env(KEY=值 格式，.properties 語法)；檔案不存在也不會報錯。放私密設定如 ANNICT_TOKEN，已被 .gitignore 排除
+    import: "optional:file:./.env[.properties]"
+  mail:
+    # 寄信用的 SMTP。實際的值放在 backend/.env(不進版控)：MAIL_HOST、MAIL_PORT、MAIL_USERNAME、MAIL_PASSWORD。
+    # MAIL_HOST 留空 = 不寄信(問題仍會顯示在管理頁)。
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.connectiontimeout: 8000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
+  servlet:
+    multipart:
+      # 圖片轉換工具一次傳一張圖(照片、截圖)；上限抓寬鬆一點但不要無限大，避免被塞超大檔案吃光記憶體
+      max-file-size: 60MB
+      max-request-size: 60MB
+  datasource:
+    url: jdbc:h2:file:./data/twitterhub;AUTO_SERVER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+# --- Twitter匯流排 自訂設定 ---
+twitterhub:
+  media:
+    # 下載的圖片/影片存放的根目錄（相對於後端程式的工作目錄，或填絕對路徑）
+    root-dir: ../media
+    # 下載圖片檔時使用的 User-Agent
+    user-agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TwitterHubBot/0.1"
+  alert:
+    # 抓取壞掉時寄 email 告警(憑證失效、疑似被限流、連續失敗、長時間沒有成功同步)，並在頁面顯示警示。
+    # 收件人與 SMTP 帳密不要寫在這個會進版控的檔案裡，放在 backend/config/application.yml(已加入 .gitignore)，見 README。
+    enabled: true
+    to: ""
+    from: ""
+    # 連續失敗/連續被限流幾次才告警(帳號不存在、被停權這類只影響單一帳號的錯誤不計)
+    failure-threshold: 3
+    # 有啟用的相簿卻超過這麼多小時沒有任何一次成功同步，就告警。相簿約每 20 小時同步一次，所以要設大於 24
+    stale-hours: 30
+    # 同一個問題一直沒解決時，每隔幾小時再提醒一次
+    reminder-hours: 24
+
+  gallerydl:
+    # 登入型抓取使用的 gallery-dl 執行檔(需先 pip install gallery-dl)，不在 PATH 時填完整路徑
+    executable: gallery-dl
+
+  security:
+    # 存進資料庫的 X 憑證所用的加密金鑰；留空則由 jwt-secret 衍生。更換後已存憑證會失效，需重貼
+    # credential-key: ""
+    # JWT 簽章用的密鑰，正式使用請換成自己的長亂數字串(至少 32 bytes)並且不要進版控
+    jwt-secret: "twitterhub-dev-secret-please-change-me-32bytes-min"
+    jwt-expiration-minutes: 10080   # 7 天
+    reset-token-expiration-minutes: 30
+    # true = 忘記密碼時直接把重設連結放在 API 回應裡顯示在畫面上(開發模式，不寄信)
+    # 之後要接真的寄信服務，把這個關掉並實作 EmailService 寄信即可
+    dev-mode-password-reset: true
+    # 正式環境(prod profile)會關掉註冊與忘記密碼；開發時保留
+    registration-enabled: true
+    password-reset-enabled: true
+    # 設了就讓管理者 admin 的密碼等於它(正式環境用環境變數 TWITTERHUB_ADMIN_PASSWORD)；沒設就是開發用的 admin/admin
+    admin-password: ""
+    # 圖片用的登入 cookie 只在 HTTPS 才送；對外(Cloudflare Tunnel)時要開
+    cookie-secure: false
+    # 允許跨來源呼叫 API 的來源，開發時 Vite 在 localhost
+    allowed-origins: "http://localhost:*"
+    # 重設密碼連結要指向前端頁面的網址，前端 dev server 預設在這個 port
+    frontend-base-url: "http://localhost:5173"
+
+logging:
+  level:
+    com.twitterhub: INFO

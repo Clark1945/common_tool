@@ -1,0 +1,81 @@
+spring:
+  application:
+    name: bilibili-download
+
+server:
+  port: 8090
+  # 儀表板預設只綁 localhost。它會顯示監控中的 mid、本機路徑與告警內容，
+  # 沒有任何存取控制，不該因為換了個網路環境就變成對外開放。
+  # 要從手機或其他機器看，改成 0.0.0.0 並自行確認那個網路是可信的。
+  address: 127.0.0.1
+
+monitor:
+  # 要監控的 UP 主；mid 是 B站空間網址 space.bilibili.com/<mid> 的數字
+  uploaders:
+    - mid: "1436313823"
+      name: "梅尔特LIth"
+  api:
+    base-url: https://api.bilibili.com
+    # UA 必須像瀏覽器，否則很容易直接被風控。
+    # 這個值同時決定 sec-ch-ua 系列標頭與指紋 payload 的 UA 欄位，改版本號時三者會一起跟上。
+    user-agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    # 僅用於 buvid 啟用階段（首頁情境），須與指紋 payload 的 03bf 欄位同源。
+    # space 端點的 Referer 固定為 space.bilibili.com，不吃這個設定。
+    referer: https://www.bilibili.com/
+    # 選填。設定於 application-local.yml，勿提交進版控。
+    # 注意：application-local.yml 必須搭配 --spring.profiles.active=local 才會被載入，
+    # 否則裡面的設定會靜默失效（看起來填了，實際上一直用這裡的預設值）。
+    cookie: ""
+    timeout: 10s
+  poll:
+    # 實際間隔 30～60 秒。主要來源是 app 端 archive/cursor，2026-08-15 實測
+    # 4 秒間隔連打 20 次全通、1 分鐘間隔跑 30 分鐘 33 次全通 —— 45 秒對它仍遠低於門檻。
+    #
+    # 這個值在 web 端（備援）偏激進 —— 45 秒正是最早撞牆的那個設定。
+    # 但退到 web 端本來就是應急狀態：退避會在幾輪內把有效間隔拉到 4～8 分鐘，
+    # 而且那時已經發出 error 告警，本來就該去處理，不會長期停在那裡。
+    base-interval: 45s
+    jitter: 15s
+  backoff:
+    initial-interval: 1m
+    multiplier: 2
+    max-interval: 30m
+    failure-threshold: 5
+  download:
+    # 需要在 PATH 中，否則填完整路徑（winget 安裝後要重開終端機 PATH 才會生效）。
+    yt-dlp-path: yt-dlp
+    # ffmpeg 執行檔或其所在目錄。留空表示讓 yt-dlp 自己從 PATH 找。
+    # B站高畫質的影音是分離的流，缺 ffmpeg 只會留下兩個半成品檔案，
+    # 而且 yt-dlp 在這種情況仍回傳 0 —— 因此程式另外偵測這件事並判為 FATAL。
+    ffmpeg-path: ""
+    # 檔名規則：{output-dir}/{UP主}/{投稿日}_{bvid}_{標題}.mp4
+    output-dir: ./downloads
+    # 2026-08-15 實測：未登入最高可取 1080P（格式 30080）。
+    # 4K 超清與 1080P 高碼率需要「大會員」—— 光有帳號 cookie 也拿不到，
+    # 因此在確定要為畫質付費之前，加 cookie 支援沒有意義。
+  alert:
+    # 同一個問題的最短通知間隔。風控與下載失敗會持續好幾輪，每輪一則會讓
+    # 同一件事洗版，接著人就開始無視所有通知 —— 那比沒有通知更糟。
+    # 「恢復」通知不受此限制，也會清掉節流紀錄讓問題復發時能立即再報。
+    throttle: 30m
+    telegram:
+      # 留空即停用 Telegram 管道，只寫 log。token 屬機密，請放 application-local.yml
+      bot-token: ""
+      chat-id: ""
+  state:
+    file: ./data/known-videos.json
+    # 裝置識別要長期沿用，刪掉這個檔就等於換一台新電腦重新造訪
+    buvid-file: ./data/buvid.json
+
+logging:
+  level:
+    com.clark.bilibili: INFO
+  # 讓 log 落地成檔案，才有東西可以透過 GET /api/logs/export 匯出。
+  # journalctl（Linux）或 console（本機開發）依然照常輸出，這裡不影響那條路。
+  file:
+    name: ./logs/bilibili-download.log
+  logback:
+    rollingpolicy:
+      max-file-size: 20MB
+      max-history: 14
+      total-size-cap: 200MB

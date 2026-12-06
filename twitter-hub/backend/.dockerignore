@@ -1,0 +1,7 @@
+# 這些不要進映像檔：資料、私密設定、建置產物
+data/
+data-backup/
+target/
+config/
+.env
+*.log

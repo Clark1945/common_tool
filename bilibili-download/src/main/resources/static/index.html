@@ -1,0 +1,1445 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#FFE600">
+<title>影片備份站</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;500;700;900&display=swap">
+<style>
+/*
+  視覺語言：終末地式的工業終端，沿用 Quiet Zone（qr-scanner）的同一套設計。
+  黃白為底、黑色粗體、斜線網紋、方括號框與切角按鈕；桌面版只在兩側加背景裝飾。
+
+  狀態色仍然保有語意，這是儀表板最重要的資訊：
+  綠 = 正常，琥珀 = 會自己恢復，紅 = 要人處理。黃色只做品牌與高亮，不拿來表示狀態。
+  圓環倒數是整頁的重點：環在轉 = 輪詢排程還活著，這正是本服務最怕悄悄停擺的地方。
+*/
+:root {
+  --yellow: #FFE600;
+  --yellow-soft: #FFF6A3;
+  --paper: #F2F2EE;
+  --white: #FFFFFF;
+  --ink: #141414;
+  --gray: #6E6E69;
+  --gray-2: #B9B9B3;
+  --line: #DCDCD6;
+  --magenta: #FF2E93;
+  --cyan: #1FE0C4;
+  --err: #D9262C;
+  --warn: #B85A00;
+  --ok: #0A8F5C;
+
+  --f-cjk: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --f-latin: "Barlow Condensed", "Noto Sans TC", "Arial Narrow", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+  --col: 1040px;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  position: relative;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.6 var(--f-cjk);
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  overflow-x: hidden;
+  transition: filter .4s ease;
+}
+
+/* 連線中斷時整頁降飽和：畫面上的數字全是過期資料，不該再看起來像即時的 */
+body.is-offline { filter: saturate(.2) brightness(.92); }
+
+button, input { font: inherit; color: inherit; }
+a { color: inherit; }
+h1, h2, h3, p, dl, dd, ul, ol { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.tone-live  { --state: var(--ok); }
+.tone-wait  { --state: var(--warn); }
+.tone-alarm { --state: var(--err); }
+.tone-idle  { --state: var(--gray-2); }
+
+/* ---------- 背景裝飾 ---------- */
+
+.bg { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+
+.bg::before { /* 頂部黃色 V 形 */
+  content: "";
+  position: absolute; left: 0; right: 0; top: 0; height: 360px;
+  background:
+    radial-gradient(circle, rgba(0,0,0,.07) 1.2px, transparent 1.6px) 0 0 / 9px 9px,
+    var(--yellow);
+  clip-path: polygon(0 0, 100% 0, 100% 46%, 50% 100%, 0 46%);
+}
+
+.bg::after { /* 點陣底紋 */
+  content: "";
+  position: absolute; inset: 0;
+  background: radial-gradient(circle, rgba(0,0,0,.08) 1px, transparent 1.4px) 0 0 / 22px 22px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 400px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 400px);
+}
+
+.bg .checker {
+  position: absolute; top: 220px; width: 260px; height: 260px; opacity: .5;
+  background: conic-gradient(#E4E4DF 25%, transparent 0 50%, #E4E4DF 0 75%, transparent 0) 0 0 / 52px 52px;
+  transform: rotate(45deg);
+}
+.bg .checker.l { left: -150px; }
+.bg .checker.r { right: -150px; top: 700px; }
+
+.bg .rail { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line);
+  left: calc(50% - var(--col) / 2 - 56px); }
+.bg .rail.r { left: auto; right: calc(50% - var(--col) / 2 - 56px); }
+
+.bg .cross {
+  position: absolute; width: 17px; height: 17px; margin: -8px 0 0 -8px; color: var(--gray-2);
+  background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat,
+              linear-gradient(currentColor, currentColor) center / 1px 100% no-repeat;
+}
+
+.bg .tag-v {
+  position: absolute; writing-mode: vertical-rl;
+  font: 600 11px/1 var(--f-mono); letter-spacing: .3em; color: var(--gray-2);
+}
+
+/* 兩側的軌道與標籤要有空間才放得下，窄於這個寬度就收起來 */
+@media (max-width: 1240px) {
+  .bg .rail, .bg .cross, .bg .tag-v, .bg .checker.r { display: none; }
+}
+
+/* ---------- 主欄 ---------- */
+
+.col {
+  position: relative; z-index: 1;
+  width: 100%; max-width: var(--col); margin: 0 auto;
+  padding: 28px 16px 48px;
+  display: grid; gap: 28px;
+}
+@media (min-width: 600px) { .col { padding-top: 44px; gap: 34px; } }
+
+/* ---------- 頂部列 ---------- */
+
+.topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.mark { display: flex; align-items: center; gap: 10px; }
+.mark svg { width: 30px; height: 30px; }
+.mark b { font: 800 26px/1 var(--f-latin); letter-spacing: .01em; text-transform: uppercase; }
+.unit {
+  font: 600 11px/1 var(--f-mono); letter-spacing: .12em;
+  background: var(--ink); color: var(--yellow); padding: 6px 8px;
+}
+
+/* ---------- 標題區（整體狀態） ---------- */
+
+.title { display: grid; }
+
+.title-tag {
+  justify-self: start; display: flex; align-items: center; gap: 14px;
+  background: var(--yellow); padding: 10px 16px 8px; border: 2px solid var(--ink); border-bottom: 0;
+}
+.title-tag span { font: 900 clamp(20px, 5.4vw, 28px)/1 var(--f-cjk); letter-spacing: .04em; }
+.title-tag i { width: 30px; height: 30px; flex: none; background: var(--gray-2); display: grid; place-items: center; }
+.title-tag i svg { width: 20px; height: 20px; }
+
+.title-main {
+  position: relative; background: var(--white); border: 2px solid var(--ink); padding: 14px 28px 12px;
+}
+.title-main::before, .title-main::after { /* 方括號 */
+  content: ""; position: absolute; top: 10px; bottom: 10px; width: 10px; border: 5px solid var(--gray-2);
+}
+.title-main::before { left: 8px; border-right: 0; }
+.title-main::after { right: 8px; border-left: 0; }
+
+.title-main h1 {
+  display: flex; align-items: center; gap: clamp(12px, 3vw, 22px);
+  font: 900 clamp(34px, 10.4vw, 60px)/1.12 var(--f-cjk); letter-spacing: .02em; text-wrap: balance;
+}
+
+/* 狀態指示塊：方形而不是圓形，並且在閃爍 —— 畫面有在動，代表這頁還連著服務 */
+.pulse {
+  width: clamp(14px, 2.6vw, 22px); height: clamp(14px, 2.6vw, 22px);
+  background: var(--state); flex: none;
+  animation: blink 1.4s steps(2, start) infinite;
+}
+@keyframes blink { to { visibility: hidden; } }
+
+.tri { display: flex; height: 6px; }
+.tri span { width: 64px; }
+.tri span:nth-child(1) { background: var(--magenta); }
+.tri span:nth-child(2) { background: var(--cyan); }
+.tri span:nth-child(3) { background: var(--yellow); }
+
+.hatch {
+  height: 18px;
+  background: repeating-linear-gradient(-45deg, var(--gray-2) 0 1.5px, transparent 1.5px 7px);
+  opacity: .7;
+}
+
+.lede { margin: 6px 0 0; color: var(--gray); font-size: 14px; max-width: 46rem; }
+
+/* ---------- 規格讀數 ---------- */
+
+.specs {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
+  background: var(--ink); border: 2px solid var(--ink);
+}
+.specs div { background: var(--white); padding: 10px 12px 9px; min-width: 0; }
+.specs dt { font: 600 10.5px/1 var(--f-mono); letter-spacing: .12em; color: var(--gray); }
+.specs dd {
+  margin: 8px 0 0; font: 800 24px/1 var(--f-latin); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.specs .is-bad dd { color: var(--err); }
+@media (max-width: 560px) {
+  .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 手機上格子窄，記憶體「114 MiB / 244 MiB」寧可換行也不要被截成省略號 */
+  .specs dd { font-size: 20px; white-space: normal; overflow-wrap: anywhere; }
+}
+
+/* ---------- 斷線橫幅 ---------- */
+
+.banner {
+  display: none; padding: 12px 16px; background: var(--white);
+  border: 2px solid var(--ink); border-left: 10px solid var(--err);
+}
+.banner.is-shown { display: block; }
+.banner strong { font: 700 13px/1 var(--f-mono); letter-spacing: .1em; color: var(--err); margin-right: 10px; }
+
+/* ---------- 區塊標題 ---------- */
+
+.sec-h {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 10px;
+  font: 600 11.5px/1 var(--f-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--gray);
+}
+.sec-h::before { content: ""; width: 10px; height: 10px; background: var(--ink); flex: none; }
+.sec-h::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+.sec-note { margin: 0 0 14px; color: var(--gray); font-size: 14px; max-width: 46rem; }
+
+.empty {
+  background: var(--white); border: 1px dashed var(--gray-2); padding: 18px 16px;
+  color: var(--gray); font-size: 14px;
+}
+
+/* ---------- 按鈕與輸入 ---------- */
+
+.btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 46px; padding: 0 18px; cursor: pointer; text-decoration: none; white-space: nowrap;
+  border: 2px solid var(--ink); background: var(--white); color: var(--ink);
+  font: 700 14px/1 var(--f-cjk); letter-spacing: .06em;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+  transition: background-color .15s ease, color .15s ease, transform .1s ease;
+}
+.btn::after { /* 切角處補一條斜邊 */
+  content: ""; position: absolute; right: -1px; top: -1px; width: 17px; height: 2px;
+  background: currentColor; transform-origin: right top; transform: rotate(45deg) translate(1px, 0);
+}
+.btn:hover:not(:disabled) { background: var(--yellow-soft); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -7px; }
+.btn:disabled { cursor: not-allowed; color: var(--gray-2); border-color: var(--gray-2); background: var(--white); }
+
+.btn.primary { background: var(--ink); color: var(--yellow); }
+.btn.primary:hover:not(:disabled) { background: #2A2A2A; }
+.btn.primary:focus-visible { outline-color: var(--yellow); }
+.btn.yellow { background: var(--yellow); }
+.btn.yellow:hover:not(:disabled) { background: #FFEE4D; }
+.btn.danger { color: var(--err); border-color: var(--err); }
+.btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 10%, var(--white)); }
+
+.btn.sm {
+  min-height: 34px; padding: 0 12px; font-size: 13px;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+}
+.btn.sm::after { width: 11.5px; }
+
+.field { display: flex; flex-direction: column; gap: 6px; flex: 1 1 12rem; min-width: 0; }
+.field span { font: 600 11px/1.3 var(--f-mono); letter-spacing: .08em; color: var(--gray); }
+.field input {
+  min-height: 46px; padding: 0 12px; min-width: 0;
+  border: 2px solid var(--ink); border-radius: 0; background: var(--white);
+  font: 400 14px/1 var(--f-mono);
+}
+.field input:focus-visible { outline: 0; background: var(--yellow-soft); box-shadow: inset 0 -4px 0 var(--yellow); }
+
+.form-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+
+/* ---------- 共用：表單區塊、無障礙 ---------- */
+
+.console { background: var(--white); border: 2px solid var(--ink); padding: 14px 16px 16px; }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+.field.grow { flex: 3 1 18rem; }
+
+/* 兩個選項並排的切換鈕：被選中的反白成黑底黃字 */
+.seg { display: flex; }
+.seg label { position: relative; display: block; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.seg span {
+  display: flex; align-items: center; justify-content: center; min-height: 46px; padding: 0 18px;
+  border: 2px solid var(--ink); background: var(--white); font: 700 14px/1 var(--f-cjk); letter-spacing: .06em;
+  white-space: nowrap; transition: background-color .15s ease, color .15s ease;
+}
+.seg label + label span { border-left: 0; }
+.seg input:hover + span { background: var(--yellow-soft); }
+.seg input:checked + span { background: var(--ink); color: var(--yellow); }
+.seg input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.grab-status { margin: 12px 0 0; font: 600 13px/1.6 var(--f-mono); letter-spacing: .02em; overflow-wrap: anywhere; }
+.grab-status:empty { display: none; }
+.grab-status.is-ok { color: var(--ok); }
+.grab-status.is-err { color: var(--err); }
+
+/* ---------- 追蹤清單（表格） ---------- */
+
+.table-wrap { background: var(--white); border: 2px solid var(--ink); overflow-x: auto; }
+
+.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
+
+.tbl thead th {
+  background: var(--ink); color: var(--yellow); text-align: left; white-space: nowrap;
+  font: 600 11px/1 var(--f-mono); letter-spacing: .12em; padding: 12px 14px;
+}
+
+.tbl th.num, .tbl td.num { text-align: right; }
+.tbl th.idx, .tbl td.idx { width: 52px; }
+
+.tbl tbody td { padding: 14px; border-top: 1px solid var(--line); vertical-align: middle; }
+.tbl tbody tr:first-child td { border-top: 0; }
+.tbl tbody tr:hover td { background: var(--yellow-soft); }
+
+.tbl td.idx { font: 600 12px/1 var(--f-mono); color: var(--gray); letter-spacing: .08em; }
+
+.tbl td.num { font: 800 22px/1 var(--f-latin); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tbl td.num.is-bad { color: var(--err); }
+
+.target-name { font: 900 17px/1.3 var(--f-cjk); letter-spacing: .01em; overflow-wrap: anywhere; }
+.target-mid {
+  display: inline-block; font: 600 11.5px/1.5 var(--f-mono); letter-spacing: .06em; color: var(--gray);
+  text-decoration: none; border-bottom: 1px solid transparent; overflow-wrap: anywhere;
+}
+.target-mid:hover { color: var(--ink); border-bottom-color: var(--ink); }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 7px; padding: 5px 9px;
+  background: var(--ink); color: var(--white); font: 700 12.5px/1 var(--f-cjk); letter-spacing: .1em; white-space: nowrap;
+}
+.chip::before { content: ""; width: 8px; height: 8px; background: var(--state); }
+
+.cell-state { min-width: 12rem; }
+.state-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; color: var(--gray); }
+.state-note { margin-top: 6px; font: 400 12px/1.6 var(--f-mono); color: var(--ink); overflow-wrap: anywhere; max-width: 28rem; }
+.state-note.is-bad { color: var(--err); }
+
+/*
+  倒數：縮小的圓環加上時間。環剩多少就代表離下次輪詢還有多久，每 250ms 自己重算，不等下一次 fetch。
+  畫面有在動 = 輪詢排程還活著。退避中環會轉琥珀色，「間隔被拉長」變成看得見的事。
+*/
+.countdown { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.ring-wrap { position: relative; width: 36px; height: 36px; flex: none; }
+.ring { width: 100%; height: 100%; transform: rotate(-90deg); display: block; }
+.ring-track { fill: none; stroke: #E6E6E0; stroke-width: 9; }
+.ring-fill {
+  fill: none; stroke: var(--state); stroke-width: 9; stroke-linecap: butt;
+  stroke-dasharray: 188.5; stroke-dashoffset: 188.5;
+}
+.countdown.is-due .ring-fill { stroke-dashoffset: 0; animation: breathe 1.4s ease-in-out infinite; }
+@keyframes breathe { 0%, 100% { opacity: .25; } 50% { opacity: .9; } }
+.ring-remaining { display: block; font: 800 21px/1 var(--f-latin); font-variant-numeric: tabular-nums; min-width: 3.4em; }
+.countdown small { display: block; margin-top: 3px; font: 600 10px/1.2 var(--f-mono); letter-spacing: .06em; color: var(--gray); }
+
+.empty-cell { padding: 22px 16px !important; color: var(--gray); text-align: center; }
+
+.tbl tfoot td { background: var(--paper); border-top: 2px solid var(--ink); padding: 16px 14px; }
+.add-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+
+/* ---------- 鍵值表（appKey） ---------- */
+
+.kv { width: 100%; border-collapse: collapse; border: 2px solid var(--ink); }
+.kv th {
+  width: 88px; padding: 0 12px; text-align: left; background: var(--paper); border-right: 2px solid var(--ink);
+  font: 600 11px/1 var(--f-mono); letter-spacing: .1em; color: var(--gray);
+}
+.kv td { padding: 0; }
+.kv tr + tr th, .kv tr + tr td { border-top: 1px solid var(--line); }
+.kv input {
+  display: block; width: 100%; min-height: 46px; padding: 0 12px; border: 0; border-radius: 0;
+  background: var(--white); font: 400 13px/1 var(--f-mono); min-width: 0;
+}
+.kv input:focus-visible { outline: 0; background: var(--yellow-soft); box-shadow: inset 0 -4px 0 var(--yellow); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+
+/* 手機：表格攤成一列一張卡片，欄位名稱改由 data-label 顯示 */
+@media (max-width: 820px) {
+  .tbl, .tbl tbody, .tbl tfoot, .tbl tr, .tbl td { display: block; }
+  .tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .tbl tbody tr { padding: 10px 0; border-top: 2px solid var(--ink); }
+  .tbl tbody tr:first-child { border-top: 0; }
+  .tbl tbody td { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 14px; border: 0; }
+  .tbl tbody tr:hover td { background: none; }
+  .tbl tbody td[data-label]::before {
+    content: attr(data-label); flex: none; font: 600 10.5px/1 var(--f-mono); letter-spacing: .1em; color: var(--gray);
+  }
+  .tbl td.idx { display: none; }
+  .tbl td.cell-name { display: block; }
+  .tbl td.cell-state { flex-direction: column; align-items: flex-start; min-width: 0; gap: 6px; }
+  .tbl td.cell-action { justify-content: flex-end; }
+  .tbl td.num { font-size: 18px; }
+  .tbl tfoot td { display: block; }
+}
+
+/* ---------- 面板（黃色表頭） ---------- */
+
+.columns {
+  display: grid; gap: 18px; align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+}
+
+.card { background: var(--white); border: 2px solid var(--ink); display: grid; }
+.card-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  background: var(--yellow); border-bottom: 2px solid var(--ink); padding: 8px 14px;
+  font: 600 12px/1 var(--f-mono); letter-spacing: .1em;
+}
+.card-head b { font: 900 14px/1 var(--f-cjk); letter-spacing: .12em; }
+.card-body { padding: 16px; display: grid; gap: 14px; align-content: start; }
+
+.queue-gauge {
+  display: flex; align-items: baseline; gap: 10px;
+  font: 800 64px/1 var(--f-latin); letter-spacing: -.01em; font-variant-numeric: tabular-nums;
+}
+.queue-gauge span { font: 400 14px/1.4 var(--f-cjk); letter-spacing: 0; color: var(--gray); }
+
+.active-now {
+  padding: 12px 14px; border: 2px solid var(--ink);
+  background: repeating-linear-gradient(-45deg, rgba(255, 230, 0, .32) 0 6px, rgba(255, 230, 0, .1) 6px 12px);
+}
+.active-now .row-title { font-weight: 900; }
+
+.sweep { position: relative; height: 6px; margin-top: 10px; background: var(--white); border: 1px solid var(--ink); overflow: hidden; }
+.sweep::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 35%; background: var(--ink);
+  animation: sweep 1.6s ease-in-out infinite;
+}
+@keyframes sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(290%); } }
+
+.subhead { font: 600 11px/1 var(--f-mono); letter-spacing: .12em; color: var(--gray); margin: 4px 0 -4px; }
+
+/* ---------- 列表（結果、告警） ---------- */
+
+.rows { background: var(--white); border: 1px solid var(--line); }
+.rows .row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: start;
+  padding: 12px 14px;
+}
+.rows .row + .row { border-top: 1px solid var(--line); }
+.rows .row.is-critical {
+  background: repeating-linear-gradient(-45deg, rgba(255, 230, 0, .3) 0 6px, rgba(255, 230, 0, .1) 6px 12px);
+}
+
+.kind {
+  min-width: 52px; text-align: center; padding: 5px 8px; white-space: nowrap;
+  font: 700 11.5px/1 var(--f-cjk); letter-spacing: .08em;
+  background: var(--ink); color: var(--yellow);
+}
+.tone-wait .kind { background: var(--yellow); color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.tone-alarm .kind { background: var(--err); color: var(--white); }
+.tone-idle .kind { background: var(--gray-2); color: var(--ink); }
+
+.row-body { min-width: 0; }
+.row-title { display: block; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-meta {
+  display: flex; flex-wrap: wrap; gap: 0 14px; font: 400 12px/1.6 var(--f-mono); color: var(--gray);
+  overflow-wrap: anywhere;
+}
+.row-aside { font: 400 12px/1.6 var(--f-mono); color: var(--gray); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ---------- 影片庫 ---------- */
+
+.library-group + .library-group { margin-top: 22px; }
+
+.group-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px;
+  background: var(--ink); color: var(--yellow); padding: 9px 14px;
+}
+.group-name { font: 900 16px/1.3 var(--f-cjk); letter-spacing: .04em; }
+.group-sum { font: 600 11.5px/1.3 var(--f-mono); letter-spacing: .08em; color: var(--gray-2); }
+
+.file-row {
+  display: flex; align-items: center; gap: 16px; padding: 12px 14px;
+  background: var(--white); border: 1px solid var(--line); border-top: 0;
+}
+.file-row:hover { background: var(--yellow-soft); }
+.file-row .row-title { font-size: 15px; font-weight: 500; }
+.file-actions { display: flex; gap: 8px; flex: none; }
+
+/* ---------- 維護 ---------- */
+
+.admin-note { font-size: 14px; color: var(--gray); }
+
+details.config { background: var(--white); border: 1px dashed var(--gray-2); padding: 14px 16px; }
+details.config summary { cursor: pointer; font: 600 12px/1.4 var(--f-mono); letter-spacing: .1em; }
+#foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 12px 24px; margin-top: 14px; }
+#foot dt { font: 600 10.5px/1.3 var(--f-mono); letter-spacing: .12em; color: var(--gray); }
+#foot dd { font-size: 14px; overflow-wrap: anywhere; }
+
+/* ---------- 頁尾 ---------- */
+
+.foot { display: grid; gap: 6px; padding-top: 6px; }
+.foot .slashes { font: 600 12px/1.2 var(--f-mono); color: var(--gray-2); letter-spacing: .05em; }
+.foot p { font: 700 14px/1.5 var(--f-cjk); }
+.foot small { font: 400 11.5px/1.5 var(--f-mono); color: var(--gray); }
+
+/* ---------- 手機 ---------- */
+
+@media (max-width: 640px) {
+  .queue-gauge { font-size: 52px; }
+  .file-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .file-actions { flex-wrap: wrap; }
+  .rows .row { grid-template-columns: auto minmax(0, 1fr); }
+  .row-aside { grid-column: 2; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .ring-wrap.is-due .ring-fill { opacity: .6; }
+  .sweep::after { width: 100%; opacity: .35; }
+}
+</style>
+</head>
+<body>
+
+<div class="bg" aria-hidden="true">
+  <div class="checker l"></div>
+  <div class="checker r"></div>
+  <div class="rail"></div>
+  <div class="rail r"></div>
+  <div class="cross" style="left: calc(50% - var(--col) / 2 - 56px); top: 460px"></div>
+  <div class="cross" style="left: calc(50% + var(--col) / 2 + 56px); top: 460px"></div>
+  <div class="cross" style="left: calc(50% - var(--col) / 2 - 56px); top: 1100px"></div>
+  <div class="cross" style="left: calc(50% + var(--col) / 2 + 56px); top: 1100px"></div>
+  <div class="tag-v" style="left: calc(50% - var(--col) / 2 - 78px); top: 500px">BV-01 // ARCHIVE UNIT</div>
+  <div class="tag-v" style="left: calc(50% + var(--col) / 2 + 66px); top: 500px">BILIBILI // AUTO BACKUP</div>
+</div>
+
+<div class="col">
+
+  <header class="topbar">
+    <div class="mark">
+      <svg viewBox="0 0 7 7" aria-hidden="true"><rect x=".5" y=".5" width="6" height="6" fill="none" stroke="#141414" stroke-width="1"/><rect x="2" y="2" width="3" height="3" fill="#141414"/></svg>
+      <b>Bili Vault</b>
+    </div>
+    <span class="unit">BV-01</span>
+  </header>
+
+  <section class="title tone-idle" id="verdict" aria-labelledby="pageTitle">
+    <div class="title-tag">
+      <span>備份終端</span>
+      <i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="square"><path d="M4 7h16M4 12h16M4 17h10"/></svg></i>
+    </div>
+    <div class="title-main">
+      <h1 id="pageTitle"><span class="pulse" aria-hidden="true"></span><span id="verdict-word">連線中</span></h1>
+    </div>
+    <div class="tri" aria-hidden="true"><span></span><span></span><span></span></div>
+    <div class="hatch" aria-hidden="true"></div>
+    <p class="lede" id="verdict-note">正在讀取服務狀態。</p>
+  </section>
+
+  <dl class="specs" aria-label="服務概況">
+    <div><dt>已運作</dt><dd id="uptime">—</dd></div>
+    <div><dt>取得來源</dt><dd id="source">—</dd></div>
+    <div><dt>記憶體</dt><dd id="heap">—</dd></div>
+    <div><dt>追蹤中</dt><dd id="target-count">—</dd></div>
+  </dl>
+
+  <div class="banner" id="banner" role="alert"></div>
+
+  <section aria-labelledby="t-watch">
+    <h2 class="sec-h" id="t-watch">Targets · 追蹤清單</h2>
+    <p class="sec-note">新投稿一出現就會自動下載。可以追蹤多位 UP 主，在表格最下面新增，每一列右邊可以停止追蹤。新增的 UP 主會先記下目前的影片，不會補下載舊片。</p>
+    <div class="table-wrap">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th class="idx">#</th>
+            <th>UP 主</th>
+            <th>狀態</th>
+            <th>下次輪詢</th>
+            <th class="num">已知</th>
+            <th class="num">輪詢</th>
+            <th class="num">失敗</th>
+            <th class="num">新片</th>
+            <th><span class="sr-only">操作</span></th>
+          </tr>
+        </thead>
+        <tbody id="watch-list"></tbody>
+        <tfoot>
+          <tr>
+            <td colspan="9">
+              <form class="add-row" id="add-uploader-form">
+                <label class="field"><span>UP 主的 mid（space.bilibili.com/ 後面那串數字）</span>
+                  <input type="text" id="add-uploader-mid" inputmode="numeric" autocomplete="off"></label>
+                <label class="field"><span>名稱（留空會用 mid，也會成為下載資料夾名）</span>
+                  <input type="text" id="add-uploader-name" autocomplete="off"></label>
+                <button type="submit" class="btn primary">新增追蹤</button>
+              </form>
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="t-grab">
+    <h2 class="sec-h" id="t-grab">Grab · 手動下載</h2>
+    <p class="sec-note">貼上單一影片的網址或 BV 號，選擇格式。會排進下載佇列，完成後出現在影片庫。MP3 只下載聲音並轉檔，比下載整部影片快得多。</p>
+    <form class="console form-row" id="grab-form">
+      <label class="field grow"><span>影片網址或 BV 號</span>
+        <input type="text" id="grab-input" autocomplete="off" placeholder="https://www.bilibili.com/video/BV1xx411c7mD"></label>
+      <div class="field" style="flex: 0 0 auto">
+        <span>輸出格式</span>
+        <div class="seg" role="radiogroup" aria-label="輸出格式">
+          <label><input type="radio" name="grab-format" value="MP4" checked><span>MP4 影片</span></label>
+          <label><input type="radio" name="grab-format" value="MP3"><span>MP3 音訊</span></label>
+        </div>
+      </div>
+      <button type="submit" class="btn primary" id="grab-btn">加入下載</button>
+    </form>
+    <p class="grab-status" id="grab-status" role="status" aria-live="polite"></p>
+  </section>
+
+  <div class="columns">
+    <section class="card" aria-labelledby="t-dl">
+      <div class="card-head"><b id="t-dl">下載佇列</b><span>QUEUE</span></div>
+      <div class="card-body">
+        <p class="queue-gauge" id="queue-gauge">—</p>
+        <div id="active-slot"></div>
+        <div id="download-recent"></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="t-alert">
+      <div class="card-head"><b id="t-alert">告警紀錄</b><span>ALERTS</span></div>
+      <div class="card-body" id="alert-list"></div>
+    </section>
+  </div>
+
+  <section aria-labelledby="t-lib">
+    <h2 class="sec-h" id="t-lib">Archive · 影片庫</h2>
+    <p class="sec-note">已保存在這台機器上的影片，依 UP 主分組。</p>
+    <div id="file-list"></div>
+  </section>
+
+  <section aria-labelledby="t-ops">
+    <h2 class="sec-h" id="t-ops">Console · 維護</h2>
+    <p class="sec-note">這個頁面沒有登入保護，只在本機或 SSH 通道內使用。</p>
+    <div class="columns">
+      <div class="card">
+        <div class="card-head"><b>app 端 appKey</b><span>CREDENTIAL</span></div>
+        <div class="card-body">
+          <p class="admin-note" id="appkey-status">讀取中…</p>
+          <form id="appkey-form">
+            <table class="kv">
+              <tbody>
+                <tr><th scope="row"><label for="appkey-input">appkey</label></th>
+                    <td><input type="text" id="appkey-input" autocomplete="off"></td></tr>
+                <tr><th scope="row"><label for="appsec-input">appsec</label></th>
+                    <td><input type="text" id="appsec-input" autocomplete="off"></td></tr>
+              </tbody>
+            </table>
+            <div class="actions">
+              <button type="submit" class="btn primary">更新</button>
+              <button type="button" class="btn" id="appkey-reset">重設為內建預設值</button>
+            </div>
+          </form>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><b>運行紀錄</b><span>LOG</span></div>
+        <div class="card-body">
+          <p class="admin-note" id="log-status">—</p>
+          <div><a class="btn yellow" id="export-log" href="api/logs/export" download>匯出 log（zip）</a></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <details class="config">
+    <summary>// 目前生效的設定</summary>
+    <dl id="foot"></dl>
+  </details>
+
+  <footer class="foot">
+    <div class="slashes" aria-hidden="true">/// //////// ////////////// /// //////</div>
+    <p>偵測 · 下載 · 保存</p>
+    <small>自動偵測 UP 主的新投稿並下載備份</small>
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var REFRESH_MS = 3000;
+  var FILES_REFRESH_MS = 15000;
+  var RING_C = 188.5;
+  var latest = null;
+  // 伺服器時間與瀏覽器時間的差。倒數要照伺服器的時鐘算，否則兩邊差幾秒就會看到負數
+  var clockOffsetMs = 0;
+  var offline = false;
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function serverNow() { return Date.now() - clockOffsetMs; }
+  function ms(iso) { return iso ? new Date(iso).getTime() : null; }
+  function pad(n) { return n < 10 ? "0" + n : String(n); }
+
+  /** 短格式：01:23 或 1:04:33 */
+  function clock(millis) {
+    if (millis == null) { return "—"; }
+    var total = Math.max(0, Math.round(millis / 1000));
+    var h = Math.floor(total / 3600);
+    var m = Math.floor((total % 3600) / 60);
+    var s = total % 60;
+    return h > 0 ? h + ":" + pad(m) + ":" + pad(s) : pad(m) + ":" + pad(s);
+  }
+
+  function uptimeText(millis) {
+    var days = Math.floor(millis / 86400000);
+    var total = Math.floor(millis / 1000);
+    var hms = pad(Math.floor((total % 86400) / 3600)) + ":"
+            + pad(Math.floor((total % 3600) / 60)) + ":" + pad(total % 60);
+    return days > 0 ? days + " 天 " + hms : hms;
+  }
+
+  function elapsedText(millis) {
+    if (millis == null) { return "—"; }
+    if (millis < 60000) {
+      var secs = millis / 1000;
+      return (Number.isInteger(secs) ? secs : secs.toFixed(1)) + " 秒";
+    }
+    if (millis < 3600000) { return Math.round(millis / 60000) + " 分"; }
+    return (millis / 3600000).toFixed(1) + " 小時";
+  }
+
+  function agoText(iso) {
+    var at = ms(iso);
+    if (at == null) { return "尚未輪詢"; }
+    var diff = serverNow() - at;
+    if (diff < 1000) { return "剛剛"; }
+    if (diff < 60000) { return Math.floor(diff / 1000) + " 秒前"; }
+    if (diff < 3600000) { return Math.floor(diff / 60000) + " 分前"; }
+    return Math.floor(diff / 3600000) + " 小時前";
+  }
+
+  function timeText(iso) {
+    var at = ms(iso);
+    if (at == null) { return "—"; }
+    var d = new Date(at);
+    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+
+  function dateText(iso) {
+    var at = ms(iso);
+    if (at == null) { return "—"; }
+    var d = new Date(at);
+    return (d.getMonth() + 1) + "/" + d.getDate() + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function mib(bytes) { return (bytes / 1048576).toFixed(0) + " MiB"; }
+
+  function formatBytes(bytes) {
+    if (bytes == null) { return "—"; }
+    var units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    var value = bytes, i = 0;
+    while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
+    return (i === 0 ? value : value.toFixed(1)) + " " + units[i];
+  }
+
+  function encodePath(path) { return path.split("/").map(encodeURIComponent).join("/"); }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (text != null) { node.textContent = text; }
+    return node;
+  }
+
+  function svgEl(tag, attrs) {
+    var node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    Object.keys(attrs).forEach(function (k) { node.setAttribute(k, attrs[k]); });
+    return node;
+  }
+
+  /**
+   * 內容沒變就不重畫。每 3 秒整塊重建會讓鍵盤焦點與 hover 狀態一直被洗掉，
+   * 也讓正在點的按鈕在眼前被換掉。
+   */
+  var rendered = {};
+  function once(key, value, draw) {
+    var snapshot = JSON.stringify(value);
+    if (rendered[key] === snapshot) { return; }
+    rendered[key] = snapshot;
+    draw();
+  }
+
+  var VERDICT = {
+    STARTING:        { word: "啟動中",   tone: "tone-idle",  note: "還沒有完成第一輪輪詢。" },
+    HEALTHY:         { word: "運作正常", tone: "tone-live",  note: "" },
+    DEGRADED:        { word: "退避中",   tone: "tone-wait",  note: "有東西在失敗，但退避與重試會讓它自己恢復，放著觀察即可。" },
+    NEEDS_ATTENTION: { word: "需要處理", tone: "tone-alarm", note: "退避解決不了這種問題，不動手不會好。" }
+  };
+
+  var HEALTH_TONE = { OK: "tone-live", RATE_LIMITED: "tone-wait", NEEDS_ATTENTION: "tone-alarm" };
+  var HEALTH_WORD = { OK: "正常", RATE_LIMITED: "疑似風控", NEEDS_ATTENTION: "需要處理" };
+
+  var OUTCOME = {
+    SUCCESS:   { tone: "tone-live",  word: "已保存" },
+    RETRYABLE: { tone: "tone-wait",  word: "將重試" },
+    FALLBACK:  { tone: "tone-wait",  word: "改用 API 備援" },
+    FATAL:     { tone: "tone-alarm", word: "無法恢復" }
+  };
+
+  var SEVERITY = {
+    WARNING:  { tone: "tone-wait",  word: "警告" },
+    CRITICAL: { tone: "tone-alarm", word: "嚴重" },
+    RECOVERY: { tone: "tone-live",  word: "恢復" }
+  };
+
+  // ---------- 繪製 ----------
+
+  function renderHero(data) {
+    var v = VERDICT[data.overall] || VERDICT.STARTING;
+    $("verdict").className = "title " + v.tone;
+    $("verdict-word").textContent = v.word;
+
+    var note = v.note;
+    if (data.source.primaryCooldownUntil) {
+      note = "主來源疑似憑證失效，正由備援頂著。備援的限流嚴格得多，請儘快確認 appkey。";
+    } else if (data.overall === "HEALTHY" || data.overall === "STARTING") {
+      var n = data.uploaders.length;
+      var last = null;
+      data.uploaders.forEach(function (u) {
+        var t = ms(u.lastPolledAt);
+        if (t != null && (last == null || t > last)) { last = t; }
+      });
+      if (!n) {
+        note = "還沒有追蹤任何 UP 主，從下方新增一位。";
+      } else if (last != null) {
+        note = "正在追蹤 " + n + " 位 UP 主，最近一次檢查在 " + agoText(new Date(last).toISOString()) + "。";
+      }
+    }
+    $("verdict-note").textContent = note;
+
+    $("uptime").textContent = uptimeText(data.jvm.uptimeMillis);
+    $("heap").textContent = mib(data.jvm.heapUsedBytes) + " / " + mib(data.jvm.heapMaxBytes);
+    var src = data.source.lastSucceededSource;
+    $("source").textContent = src ? src : "尚未取得";
+    $("target-count").textContent = data.uploaders.length + " 位";
+  }
+
+  /** 表格的一個儲存格。data-label 在手機上（表格攤成卡片時）當作欄位名稱顯示。 */
+  function cell(row, className, label) {
+    var td = el("td", className);
+    if (label) { td.dataset.label = label; }
+    row.appendChild(td);
+    return td;
+  }
+
+  function numCell(row, label, value, bad) {
+    cell(row, "num" + (bad ? " is-bad" : ""), label).textContent = String(value);
+  }
+
+  function renderUploaders(data) {
+    var host = $("watch-list");
+    host.textContent = "";
+
+    if (!data.uploaders.length) {
+      var emptyRow = el("tr");
+      var emptyCell = el("td", "empty-cell", "還沒有追蹤任何 UP 主。在下方輸入 mid 後按「新增追蹤」。");
+      emptyCell.colSpan = 9;
+      emptyRow.appendChild(emptyCell);
+      host.appendChild(emptyRow);
+      return;
+    }
+
+    data.uploaders.forEach(function (up, index) {
+      var tone = up.lastHealth ? (HEALTH_TONE[up.lastHealth] || "tone-idle") : "tone-idle";
+      var row = el("tr", tone);
+
+      cell(row, "idx").textContent = pad(index + 1);
+
+      var nameCell = cell(row, "cell-name");
+      nameCell.appendChild(el("h3", "target-name", up.name));
+      var link = el("a", "target-mid", "space.bilibili.com/" + up.mid);
+      link.href = up.spaceUrl;
+      link.target = "_blank";
+      link.rel = "noreferrer";
+      nameCell.appendChild(link);
+
+      var stateCell = cell(row, "cell-state", "狀態");
+      var line = el("div", "state-line");
+      if (up.lastHealth) {
+        line.appendChild(el("span", "chip", HEALTH_WORD[up.lastHealth]));
+        var when = el("span");
+        when.appendChild(document.createTextNode(timeText(up.lastPolledAt) + "（"));
+        var ago = el("span", "ago", agoText(up.lastPolledAt));
+        ago.dataset.at = up.lastPolledAt || "";
+        when.appendChild(ago);
+        when.appendChild(document.createTextNode("）"));
+        line.appendChild(when);
+      } else {
+        line.appendChild(el("span", "chip", "待命"));
+        line.appendChild(el("span", null, "還沒有完成第一輪輪詢"));
+      }
+      stateCell.appendChild(line);
+      if (up.lastHealth && up.lastHealth !== "OK" && up.lastReason) {
+        stateCell.appendChild(el("p", "state-note", up.lastReason));
+      }
+      if (up.consecutiveFailures > 0) {
+        stateCell.appendChild(el("p", "state-note is-bad", "連續失敗 " + up.consecutiveFailures + " 次"));
+      }
+
+      // 倒數：資料放在 dataset，由 tick() 每 250ms 重算
+      var nextCell = cell(row, "cell-next", "下次輪詢");
+      var countdown = el("div", "countdown");
+      countdown.dataset.from = up.lastPolledAt || "";
+      countdown.dataset.to = up.nextPollAt || "";
+      var ringWrap = el("div", "ring-wrap");
+      var svg = svgEl("svg", { "class": "ring", viewBox: "0 0 72 72", "aria-hidden": "true" });
+      svg.appendChild(svgEl("circle", { "class": "ring-track", cx: 36, cy: 36, r: 30 }));
+      svg.appendChild(svgEl("circle", { "class": "ring-fill", cx: 36, cy: 36, r: 30 }));
+      ringWrap.appendChild(svg);
+      countdown.appendChild(ringWrap);
+      var text = el("div");
+      text.appendChild(el("span", "ring-remaining", "—"));
+      text.appendChild(el("small", null, up.currentBackoffMillis != null ? "退避中" : "輪詢間隔"));
+      countdown.appendChild(text);
+      nextCell.appendChild(countdown);
+
+      numCell(row, "已知", up.knownVideoCount);
+      numCell(row, "輪詢", up.totalPolls);
+      numCell(row, "失敗", up.totalFailures, up.totalFailures > 0);
+      numCell(row, "新片", up.totalNewVideos);
+
+      var actionCell = cell(row, "cell-action");
+      var removeBtn = el("button", "btn sm danger", "停止追蹤");
+      removeBtn.type = "button";
+      removeBtn.addEventListener("click", function () { removeUploader(up.mid, up.name, removeBtn); });
+      actionCell.appendChild(removeBtn);
+
+      host.appendChild(row);
+    });
+  }
+
+  function rowsOf(items, map) {
+    var list = el("ul", "rows");
+    items.forEach(function (item) {
+      var s = map(item);
+      var row = el("li", "row " + s.tone + (s.critical ? " is-critical" : ""));
+      row.appendChild(el("span", "kind", s.kind));
+      var body = el("div", "row-body");
+      body.appendChild(el("span", "row-title", s.title));
+      var meta = el("span", "row-meta");
+      s.meta.forEach(function (t) { meta.appendChild(el("span", null, t)); });
+      body.appendChild(meta);
+      row.appendChild(body);
+      row.appendChild(el("span", "row-aside", s.aside || ""));
+      list.appendChild(row);
+    });
+    return list;
+  }
+
+  function renderDownloads(data) {
+    var d = data.downloads;
+
+    var gauge = $("queue-gauge");
+    gauge.textContent = "";
+    gauge.appendChild(document.createTextNode(String(d.queued)));
+    gauge.appendChild(el("span", null, "部排隊中（上限 " + d.capacity + "）"));
+
+    var slot = $("active-slot");
+    slot.textContent = "";
+    if (d.active) {
+      var box = el("div", "active-now");
+      box.appendChild(el("span", "row-title", "正在下載：" + d.active.title));
+      var meta = el("span", "row-meta");
+      meta.appendChild(el("span", null, d.active.uploaderName));
+      meta.appendChild(el("span", null, d.active.bvid));
+      if (d.active.format === "MP3") { meta.appendChild(el("span", null, "MP3")); }
+      var elapsed = el("span", "active-elapsed", "已進行 " + clock(serverNow() - ms(d.active.startedAt)));
+      elapsed.dataset.started = d.active.startedAt;
+      meta.appendChild(elapsed);
+      box.appendChild(meta);
+      box.appendChild(el("div", "sweep"));
+      slot.appendChild(box);
+    }
+
+    var host = $("download-recent");
+    host.textContent = "";
+
+    if (d.pending.length) {
+      host.appendChild(el("p", "subhead", "// 排隊中"));
+      host.appendChild(rowsOf(d.pending, function (task) {
+        var meta = [task.uploaderName, task.bvid];
+        if (task.format === "MP3") { meta.push("MP3"); }
+        if (task.attempt > 0) { meta.push("第 " + (task.attempt + 1) + " 次嘗試"); }
+        return { kind: "排隊", tone: "tone-idle", title: task.title, meta: meta, aside: null };
+      }));
+    }
+
+    host.appendChild(el("p", "subhead", "// 最近結果"));
+    if (!d.recent.length) {
+      host.appendChild(el("p", "empty",
+        d.active || d.pending.length
+          ? "還沒有完成的下載。"
+          : "還沒有下載過影片。偵測到新投稿時會出現在這裡。"));
+    } else {
+      host.appendChild(rowsOf(d.recent, function (entry) {
+        var o = OUTCOME[entry.outcome] || OUTCOME.RETRYABLE;
+        var meta = [entry.bvid];
+        if (entry.format === "MP3") { meta.push("MP3"); }
+        if (entry.outcome === "SUCCESS") {
+          // 後端在 API 備援的說明前綴「API 備援：」（見 DownloadWorker），這裡據此標出下載走的是哪條路
+          if (entry.detail && entry.detail.indexOf("API 備援") === 0) { meta.push("由 API 備援下載"); }
+          meta.push("從偵測到完成 " + elapsedText(entry.elapsedSinceDetectionMillis));
+        } else if (entry.detail) {
+          meta.push(entry.detail.replace(/\s+/g, " ").slice(0, 120));
+        }
+        return { kind: o.word, tone: o.tone, title: entry.title, meta: meta, aside: timeText(entry.finishedAt) };
+      }));
+    }
+  }
+
+  function renderAlerts(data) {
+    var host = $("alert-list");
+    host.textContent = "";
+    if (!data.alerts.length) {
+      host.appendChild(el("p", "empty",
+        "還沒有發出過告警。有問題時會出現在這裡，同一個問題在節流期間內只會通知一次。"));
+      return;
+    }
+    host.appendChild(rowsOf(data.alerts, function (a) {
+      var s = SEVERITY[a.severity] || SEVERITY.WARNING;
+      return {
+        kind: s.word, tone: s.tone, critical: a.severity === "CRITICAL", title: a.title,
+        meta: [a.detail ? a.detail.replace(/\s+/g, " ").slice(0, 160) : a.key],
+        aside: timeText(a.raisedAt)
+      };
+    }));
+  }
+
+  function renderFoot(data) {
+    var c = data.config;
+    var foot = $("foot");
+    foot.textContent = "";
+    [
+      ["輪詢間隔", elapsedText(c.pollBaseIntervalMillis) + " ± " + elapsedText(c.pollJitterMillis)],
+      ["退避範圍", elapsedText(c.backoffInitialMillis) + " 到 " + elapsedText(c.backoffMaxMillis)],
+      ["告警門檻", "連續失敗 " + c.backoffFailureThreshold + " 次"],
+      ["告警節流", elapsedText(c.alertThrottleMillis)],
+      ["告警管道", c.alertChannels.length ? c.alertChannels.join("、") : "無"],
+      ["影片存放位置", c.outputDir]
+    ].forEach(function (pair) {
+      var wrap = el("div");
+      wrap.appendChild(el("dt", null, pair[0]));
+      wrap.appendChild(el("dd", null, pair[1]));
+      foot.appendChild(wrap);
+    });
+  }
+
+  /**
+   * 圓環與計時每 250ms 自己往前走，不等下一次 fetch。
+   * 這是整頁的重點：畫面持續在動 = 輪詢排程還活著。
+   */
+  function tick() {
+    var now = serverNow();
+
+    document.querySelectorAll(".countdown").forEach(function (wrap) {
+      var to = ms(wrap.dataset.to);
+      var from = ms(wrap.dataset.from);
+      var fill = wrap.querySelector(".ring-fill");
+      var label = wrap.querySelector(".ring-remaining");
+
+      if (to == null) {
+        wrap.classList.remove("is-due");
+        fill.style.strokeDashoffset = RING_C;
+        label.textContent = "排程中";
+        return;
+      }
+      var remaining = to - now;
+      if (remaining <= 0) {
+        wrap.classList.add("is-due");
+        label.textContent = "輪詢中";
+        return;
+      }
+      wrap.classList.remove("is-due");
+      // 沒有上一次輪詢時間（剛啟動）就用剩餘時間當總長，環會從滿的開始退
+      var span = (from != null && to > from) ? to - from : remaining;
+      var fraction = Math.max(0, Math.min(1, remaining / span));
+      fill.style.strokeDashoffset = String(RING_C * (1 - fraction));
+      label.textContent = clock(remaining);
+    });
+
+    document.querySelectorAll(".ago").forEach(function (node) {
+      node.textContent = agoText(node.dataset.at);
+    });
+
+    document.querySelectorAll(".active-elapsed").forEach(function (node) {
+      node.textContent = "已進行 " + clock(now - ms(node.dataset.started));
+    });
+  }
+
+  function setOffline(on, detail) {
+    if (offline === on) { return; }
+    offline = on;
+    document.body.classList.toggle("is-offline", on);
+    var banner = $("banner");
+    banner.classList.toggle("is-shown", on);
+    if (on) {
+      banner.textContent = "";
+      banner.appendChild(el("strong", null, "連線中斷"));
+      banner.appendChild(document.createTextNode(
+        "讀不到服務狀態，畫面上的數字是斷線前的舊資料，服務可能已經停止。（" + detail + "）"));
+    }
+  }
+
+  function refresh() {
+    return fetch("api/status", { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      })
+      .then(function (data) {
+        clockOffsetMs = Date.now() - ms(data.generatedAt);
+        latest = data;
+        renderHero(data);
+        once("uploaders", data.uploaders, function () { renderUploaders(data); });
+        once("downloads", data.downloads, function () { renderDownloads(data); });
+        once("alerts", data.alerts, function () { renderAlerts(data); });
+        once("config", data.config, function () { renderFoot(data); });
+        tick();
+        setOffline(false);
+      })
+      .catch(function (err) {
+        setOffline(true, String(err.message || err));
+      });
+  }
+
+  // ---------- 手動操作：追蹤名單 ----------
+  // 這些動作會真的改變服務狀態，所以每個都先驗證輸入或 confirm，
+  // 完成後立刻 refresh()，不等下一次輪詢。
+
+  function addUploader(mid, name, button) {
+    button.disabled = true;
+    return fetch("api/uploaders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mid: mid, name: name || null })
+    }).then(function (res) {
+      if (res.status === 409) { throw new Error("這個 mid 已經在追蹤中"); }
+      if (!res.ok) { throw new Error("HTTP " + res.status); }
+      return refresh();
+    }).catch(function (err) {
+      window.alert("新增追蹤失敗：" + (err.message || err));
+    }).then(function () {
+      button.disabled = false;
+    });
+  }
+
+  function removeUploader(mid, name, button) {
+    if (!window.confirm("停止追蹤「" + (name || mid) + "」？之後的新投稿不會再被偵測與下載。")) { return; }
+    button.disabled = true;
+    fetch("api/uploaders/" + encodeURIComponent(mid), { method: "DELETE" })
+      .then(function (res) {
+        if (!res.ok && res.status !== 204) { throw new Error("HTTP " + res.status); }
+        return refresh();
+      })
+      .catch(function (err) {
+        window.alert("停止追蹤失敗：" + (err.message || err));
+        button.disabled = false;
+      });
+  }
+
+  function bindAddUploaderForm() {
+    $("add-uploader-form").addEventListener("submit", function (evt) {
+      evt.preventDefault();
+      var midInput = $("add-uploader-mid");
+      var mid = midInput.value.trim();
+      var name = $("add-uploader-name").value.trim();
+      if (!/^\d+$/.test(mid)) {
+        window.alert("mid 必須是數字，也就是 space.bilibili.com/ 後面那串。");
+        return;
+      }
+      var button = evt.target.querySelector("button[type=submit]");
+      addUploader(mid, name, button).then(function () {
+        midInput.value = "";
+        $("add-uploader-name").value = "";
+      });
+    });
+  }
+
+  // ---------- 手動下載 ----------
+
+  function setGrabStatus(text, isError) {
+    var node = $("grab-status");
+    node.textContent = text;
+    node.className = "grab-status" + (text ? (isError ? " is-err" : " is-ok") : "");
+  }
+
+  function bindGrabForm() {
+    var form = $("grab-form");
+    var button = $("grab-btn");
+    form.addEventListener("submit", function (evt) {
+      evt.preventDefault();
+      var input = $("grab-input").value.trim();
+      if (!input) {
+        setGrabStatus("請貼上影片網址或 BV 號。", true);
+        return;
+      }
+      var format = form.querySelector("input[name=grab-format]:checked").value;
+      button.disabled = true;
+      setGrabStatus("查詢影片資訊中…", false);
+      fetch("api/downloads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input: input, format: format })
+      }).then(function (res) {
+        // 失敗時後端回 {"message": "..."}，文字是寫給使用者看的，直接顯示
+        return res.json().catch(function () { return {}; }).then(function (body) {
+          if (!res.ok) { throw new Error(body.message || ("HTTP " + res.status)); }
+          return body;
+        });
+      }).then(function (accepted) {
+        setGrabStatus("已加入佇列：《" + accepted.title + "》（" + accepted.format + "）。完成後會出現在影片庫。", false);
+        $("grab-input").value = "";
+        return refresh();
+      }).catch(function (err) {
+        setGrabStatus(err.message || String(err), true);
+      }).then(function () {
+        button.disabled = false;
+      });
+    });
+  }
+
+  // ---------- 影片庫 ----------
+
+  /** 檔名規則是 {投稿日}_{bvid}_{標題}.{副檔名}，拆開來顯示標題才好讀。 */
+  function parseFileName(name) {
+    var m = /^(\d{4})(\d{2})(\d{2})_(BV[0-9A-Za-z]+)_(.+)\.[^.]+$/.exec(name);
+    if (!m) { return { title: name, meta: [] }; }
+    return { title: m[5], meta: ["投稿 " + m[1] + "/" + m[2] + "/" + m[3], m[4]] };
+  }
+
+  function renderFiles(list) {
+    var host = $("file-list");
+    host.textContent = "";
+    if (!list.length) {
+      host.appendChild(el("p", "empty", "影片庫還是空的。偵測到新投稿並下載完成後，會出現在這裡。"));
+      return;
+    }
+
+    var groups = {};
+    var order = [];
+    list.forEach(function (f) {
+      var key = f.uploaderName || "未分類";
+      if (!groups[key]) { groups[key] = []; order.push(key); }
+      groups[key].push(f);
+    });
+
+    order.forEach(function (name) {
+      var files = groups[name];
+      var total = files.reduce(function (sum, f) { return sum + f.sizeBytes; }, 0);
+
+      var group = el("div", "library-group");
+      var head = el("div", "group-head");
+      head.appendChild(el("h3", "group-name", name));
+      head.appendChild(el("span", "group-sum", files.length + " 部 / " + formatBytes(total)));
+      group.appendChild(head);
+
+      files.forEach(function (f) {
+        var parsed = parseFileName(f.fileName);
+        var row = el("div", "file-row");
+
+        var body = el("div", "row-body");
+        body.appendChild(el("span", "row-title", parsed.title));
+        var meta = el("span", "row-meta");
+        parsed.meta.concat([formatBytes(f.sizeBytes), "儲存於 " + dateText(f.modifiedAt)])
+          .forEach(function (t) { meta.appendChild(el("span", null, t)); });
+        body.appendChild(meta);
+        row.appendChild(body);
+
+        var url = "api/files/media/" + encodePath(f.relativePath);
+        var actions = el("div", "file-actions");
+
+        var play = el("a", "btn sm", "播放");
+        play.href = url;
+        play.target = "_blank";
+        play.rel = "noreferrer";
+        actions.appendChild(play);
+
+        var dl = el("a", "btn sm yellow", "下載");
+        dl.href = url;
+        dl.setAttribute("download", f.fileName);
+        actions.appendChild(dl);
+
+        var del = el("button", "btn sm danger", "刪除");
+        del.type = "button";
+        del.addEventListener("click", function () { deleteFile(f, del); });
+        actions.appendChild(del);
+
+        row.appendChild(actions);
+        group.appendChild(row);
+      });
+
+      host.appendChild(group);
+    });
+  }
+
+  function deleteFile(f, button) {
+    if (!window.confirm("刪除「" + f.fileName + "」？刪除後無法復原。")) { return; }
+    button.disabled = true;
+    button.textContent = "刪除中";
+    fetch("api/files?path=" + encodeURIComponent(f.relativePath), { method: "DELETE" })
+      .then(function (res) {
+        if (!res.ok && res.status !== 204) { throw new Error("HTTP " + res.status); }
+        return loadFiles();
+      })
+      .catch(function (err) {
+        window.alert("刪除失敗：" + (err.message || err));
+        button.disabled = false;
+        button.textContent = "刪除";
+      });
+  }
+
+  function loadFiles() {
+    return fetch("api/files", { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      })
+      .then(function (list) { once("files", list, function () { renderFiles(list); }); })
+      .catch(function (err) {
+        var host = $("file-list");
+        host.textContent = "";
+        host.appendChild(el("p", "empty", "讀不到影片清單：" + (err.message || err)));
+        delete rendered.files;
+      });
+  }
+
+  // ---------- appKey ----------
+
+  function loadAppKey() {
+    return fetch("api/appkey", { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      })
+      .then(function (data) {
+        $("appkey-input").value = data.appkey || "";
+        $("appsec-input").value = data.appsec || "";
+        var status = data.custom ? "目前使用手動設定的 appkey" : "目前使用內建預設的 appkey";
+        if (data.updatedAt) { status += "，更新於 " + dateText(data.updatedAt); }
+        $("appkey-status").textContent = status + "。更新後會立刻重試主來源。";
+      })
+      .catch(function (err) {
+        $("appkey-status").textContent = "讀不到 appkey 狀態：" + (err.message || err);
+      });
+  }
+
+  function bindAppKeyForm() {
+    $("appkey-form").addEventListener("submit", function (evt) {
+      evt.preventDefault();
+      var appkey = $("appkey-input").value.trim();
+      var appsec = $("appsec-input").value.trim();
+      if (!appkey || !appsec) {
+        window.alert("appkey 與 appsec 都要填。");
+        return;
+      }
+      fetch("api/appkey", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ appkey: appkey, appsec: appsec })
+      }).then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return loadAppKey();
+      }).then(function () {
+        window.alert("appkey 已更新，主來源的冷卻也已清除。");
+      }).catch(function (err) {
+        window.alert("更新失敗：" + (err.message || err));
+      });
+    });
+
+    $("appkey-reset").addEventListener("click", function () {
+      if (!window.confirm("重設為內建預設的 appkey？")) { return; }
+      fetch("api/appkey/reset", { method: "POST" })
+        .then(function (res) {
+          if (!res.ok) { throw new Error("HTTP " + res.status); }
+          return loadAppKey();
+        })
+        .catch(function (err) {
+          window.alert("重設失敗：" + (err.message || err));
+        });
+    });
+  }
+
+  // ---------- log ----------
+
+  function loadLogStatus() {
+    return fetch("api/logs", { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) { throw new Error("HTTP " + res.status); }
+        return res.json();
+      })
+      .then(function (list) {
+        var host = $("log-status");
+        var exportBtn = $("export-log");
+        if (!list.length) {
+          host.textContent = "還沒有 log 檔可以匯出。";
+          exportBtn.setAttribute("aria-disabled", "true");
+          exportBtn.style.pointerEvents = "none";
+          exportBtn.style.opacity = ".5";
+          return;
+        }
+        var totalBytes = list.reduce(function (sum, f) { return sum + f.sizeBytes; }, 0);
+        host.textContent = list.length + " 個檔案，共 " + formatBytes(totalBytes) + "，含輪替後的舊檔。";
+      })
+      .catch(function (err) {
+        $("log-status").textContent = "讀不到 log 清單：" + (err.message || err);
+      });
+  }
+
+  bindAddUploaderForm();
+  bindGrabForm();
+  bindAppKeyForm();
+
+  refresh();
+  loadFiles();
+  loadAppKey();
+  loadLogStatus();
+
+  setInterval(refresh, REFRESH_MS);
+  setInterval(tick, 250);
+  setInterval(loadFiles, FILES_REFRESH_MS);
+})();
+</script>
+</body>
+</html>

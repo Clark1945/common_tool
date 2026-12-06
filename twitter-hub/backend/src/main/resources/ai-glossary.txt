@@ -1,0 +1,98 @@
+# AI 術語表：一行一個，格式「術語|音標(可空白)|中文釋義(多個意思用 ; 隔開)」。# 開頭是註解。
+# 會優先於一般字典顯示，所以 agent、token、model 這類在 AI 貼文裡意思不同的字，要在這裡補。
+# 術語一律寫小寫；複數與變化形請另外各寫一行(或讓字典自己還原)。
+llm||大型語言模型(large language model)
+llms||大型語言模型(large language model 的複數)
+ai||人工智慧(artificial intelligence)
+agi||通用人工智慧(artificial general intelligence)
+asi||超級人工智慧(artificial superintelligence)
+gpu||圖形處理器，訓練與執行 AI 模型的主要硬體
+gpus||圖形處理器(複數)
+tpu||張量處理器，Google 為機器學習設計的晶片
+cpu||中央處理器
+api||應用程式介面
+apis||應用程式介面(複數)
+sdk||軟體開發套件
+rag||檢索增強生成(retrieval-augmented generation)，先查資料再讓模型回答
+rlhf||以人類回饋強化學習(reinforcement learning from human feedback)
+rl||強化學習(reinforcement learning)
+sft||監督式微調(supervised fine-tuning)
+mcp||模型上下文協定(Model Context Protocol)，讓模型連接外部工具與資料的標準
+ml||機器學習(machine learning)
+nlp||自然語言處理
+cv||電腦視覺
+vlm||視覺語言模型
+agent|ˈeɪdʒənt|(AI)代理、智慧體，能自己規劃並使用工具完成任務的系統
+agents|ˈeɪdʒənts|(AI)代理(複數)
+agentic||具代理性的，能自主規劃與執行多步驟任務的
+token|ˈtəʊkən|詞元，模型處理文字的最小單位；也指用量計費的單位
+tokens|ˈtəʊkənz|詞元(複數)
+tokenizer||分詞器，把文字切成 token 的程式
+model|ˈmɒdl|模型(AI 模型)
+models|ˈmɒdlz|模型(複數)
+prompt|prɒmpt|提示詞，給模型的輸入指令
+prompts|prɒmpts|提示詞(複數)
+prompting||下提示詞、提示工程
+inference|ˈɪnfərəns|推論，用訓練好的模型產生結果
+training||訓練
+pretraining||預訓練
+pre-training||預訓練
+fine-tuning||微調，用特定資料再訓練模型
+finetuning||微調
+fine-tune||微調
+fine-tuned||已微調的
+benchmark|ˈbentʃmɑːrk|基準測試、跑分
+benchmarks|ˈbentʃmɑːrks|基準測試(複數)
+eval||評測(evaluation 的縮寫)
+evals||評測(複數)
+evaluation||評測、評估
+hallucination|həˌluːsɪˈneɪʃn|幻覺，模型一本正經地編造不存在的內容
+hallucinations|həˌluːsɪˈneɪʃnz|幻覺(複數)
+hallucinate||產生幻覺
+transformer|trænsˈfɔːrmər|Transformer 架構，現代大型語言模型的基礎
+transformers|trænsˈfɔːrmərz|Transformer 架構(複數)
+embedding|ɪmˈbedɪŋ|嵌入向量，把文字轉成可計算相似度的數字
+embeddings|ɪmˈbedɪŋz|嵌入向量(複數)
+context|ˈkɒntekst|上下文，模型一次能看到的內容
+context window||上下文視窗，模型一次最多能處理的 token 數
+latency|ˈleɪtənsi|延遲，從送出請求到收到回應的時間
+throughput|ˈθruːpʊt|吞吐量，單位時間能處理的量
+multimodal||多模態的，能處理文字、圖片、聲音等多種輸入
+open-source||開源的
+open-weights||開放權重的(公開模型參數，但不一定公開訓練資料與程式)
+open-weight||開放權重的
+weights|weɪts|權重，模型訓練後學到的參數
+parameters|pəˈræmɪtərz|參數，模型的可學習數值(例如 70B 指 700 億個)
+parameter|pəˈræmɪtər|參數
+scaling||擴展(模型規模、資料量、算力)
+alignment|əˈlaɪnmənt|對齊，讓 AI 的行為符合人類意圖與價值
+safety|ˈseɪfti|安全
+jailbreak||越獄，用特殊提示繞過模型的安全限制
+reasoning|ˈriːzənɪŋ|推理
+reasoner||推理模型
+chain-of-thought||思維鏈，讓模型一步一步推理再給答案
+cot||思維鏈(chain-of-thought)
+distillation||蒸餾，用大模型教小模型
+distill||蒸餾
+quantization||量化，降低模型數值精度以縮小體積、加快速度
+quantized||已量化的
+sota||當前最佳水準(state of the art)
+state-of-the-art||最先進的
+frontier||前沿的，指能力最強的一批模型
+checkpoint|ˈtʃekpɔɪnt|檢查點，訓練過程中保存的模型狀態
+dataset|ˈdeɪtəset|資料集
+datasets|ˈdeɪtəsets|資料集(複數)
+codebase||程式碼庫
+repo||程式碼倉庫(repository 的縮寫)
+repos||程式碼倉庫(複數)
+vibe||氛圍；vibe coding 指憑感覺、大量交給 AI 寫程式
+copilot||副駕駛；指輔助人完成工作的 AI 助手
+chatbot||聊天機器人
+chatbots||聊天機器人(複數)
+llama||Meta 的開放權重模型系列
+gpt||生成式預訓練轉換器(Generative Pre-trained Transformer)，OpenAI 的模型系列
+claude||Anthropic 的 AI 模型系列
+gemini||Google 的 AI 模型系列
+deepmind||Google DeepMind，Google 的 AI 研究部門
+openai||OpenAI，ChatGPT 與 GPT 系列的開發公司
+anthropic||Anthropic，Claude 的開發公司

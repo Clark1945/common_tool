@@ -1,0 +1,34 @@
+# backend (Maven/Spring Boot)
+backend/target/
+backend/data/
+# 刪資料前的資料庫備份(含加密的 X 憑證與用戶密碼雜湊，絕不能進版控)
+backend/data-backup/
+
+# frontend (Vite)
+frontend/node_modules/
+frontend/dist/
+
+# 下載的媒體檔案體積會很大，先不進版控；之後如果你想把資料一起備份到 git 再移除這行
+media/
+
+# 執行期產生的 log
+*.log
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
+
+# 可能含登入憑證的 cookie 檔，絕不能提交
+cookies*.txt
+*_cookies.txt
+
+# 工具腳本產生的資料檔(可重新產生)與 Python 快取
+tools/*.xlsx
+tools/*.json
+__pycache__/
+backend/config/
+
+# 本機私密設定(token、密碼)，絕不進版控；範本請看 backend/.env.example
+.env
+**/.env

@@ -1,0 +1,17 @@
+# 接法 A：伺服器上已經有 cloudflared 容器。
+# 讓 web 加入它所在的 Docker 網路，這樣它的 Tunnel 就能用 http://twitterhub-web:80 連到我們。
+# 用法(在 deploy/ 資料夾)：
+#   docker compose -f docker-compose.yml -f docker-compose.shared-tunnel.yml up -d --build
+# 要先在 .env 設 TUNNEL_NETWORK = 現有 cloudflared 容器所在網路的名稱(查法見 DEPLOY.md)。
+services:
+  web:
+    networks:
+      default: {}
+      tunnel:
+        aliases:
+          - twitterhub-web
+
+networks:
+  tunnel:
+    external: true
+    name: ${TUNNEL_NETWORK:?請在 .env 設定 TUNNEL_NETWORK(現有 cloudflared 所在的 Docker 網路名稱)}

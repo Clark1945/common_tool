@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#FFE600" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- 字型：Barlow Condensed(英文標題)、JetBrains Mono(標籤與數字)、Noto Sans TC(內文)；載不到時用系統字型，不影響使用 -->
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;500;700;900&display=swap"
+    />
+    <title>Twitter匯流排</title>
+
+    <!--
+      開頁載入動畫(寫在 index.html 裡，Vue 還沒載入、還在驗證登入時就會先出現)。
+      節奏參考「綠野幻夢」載入畫面：標題亂碼解碼 → 細線展開 → 收縮成方塊閃爍 → 橫條展開與 WELCOME TO → Logo 描線 → 模糊淡出，
+      配色換成終末地風格(黃、黑、紙色)。同一個瀏覽器分頁只完整播放一次；點一下畫面可以略過；系統設定「減少動態效果」時不播。
+    -->
+    <style>
+      html.booting, html.booting body { overflow: hidden; }
+      #boot {
+        position: fixed; inset: 0; z-index: 9999; overflow: hidden; background: #f2f2ee; color: #141414;
+        font-family: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+        transition: filter 0.6s ease, opacity 0.6s ease, transform 0.6s ease; cursor: pointer;
+      }
+      #boot.quick { transition-duration: 0.25s; }
+      #boot::before { /* 細格紋 */
+        content: ''; position: absolute; inset: 0; pointer-events: none;
+        background-image: linear-gradient(rgba(0, 0, 0, 0.025) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 0, 0, 0.025) 1px, transparent 1px);
+        background-size: 6px 6px;
+      }
+      #boot.out { filter: blur(14px); opacity: 0; transform: scale(1.04); pointer-events: none; }
+      #boot [hidden], #boot .hide { display: none !important; }
+
+      /* 浮水印：超大的方形標誌 */
+      #boot .b-mark {
+        position: absolute; left: 50%; top: 50%; width: min(70vw, 760px);
+        transform: translate(-50%, -45%) scale(0.96); opacity: 0;
+        transition: opacity 1.2s ease, transform 1.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+      }
+      #boot .b-mark.on { opacity: 0.8; transform: translate(-50%, -45%) scale(1); }
+      #boot .b-mark rect { fill: none; stroke: #e4e4df; stroke-width: 9; }
+
+      /* 左上品牌 */
+      #boot .b-brand { position: absolute; top: clamp(16px, 3.4vw, 40px); left: clamp(16px, 3.4vw, 44px); line-height: 1; }
+      #boot .b-t1 { display: block; min-height: 1em; font: 800 clamp(24px, 2.8vw, 40px) / 1 'Barlow Condensed', 'Noto Sans TC', sans-serif; text-transform: uppercase; letter-spacing: 0.01em; }
+      #boot .b-t2 { display: block; margin-top: 6px; font: 600 clamp(9px, 0.8vw, 11px) / 1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.22em; color: #6e6e69; opacity: 0; transform: translateX(10px); transition: all 0.4s ease; }
+      #boot .b-t3 { display: block; margin-top: 4px; font: 400 clamp(15px, 1.6vw, 22px) / 1 'Barlow Condensed', 'Noto Sans TC', sans-serif; letter-spacing: 0.12em; opacity: 0; transform: translateX(16px); transition: all 0.45s ease; }
+      #boot .b-t3 b { font-weight: 800; }
+      #boot .b-brand.s2 .b-t2, #boot .b-brand.s2 .b-t3 { opacity: 1; transform: none; }
+
+      /* 右下 */
+      #boot .b-powered { position: absolute; right: clamp(16px, 3.4vw, 44px); bottom: clamp(16px, 3vw, 36px); font: 600 clamp(9px, 0.75vw, 11px) / 1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.14em; color: #6e6e69; opacity: 0; transform: translateX(14px); transition: all 0.6s ease; }
+      #boot .b-powered b { color: #141414; font-weight: 600; }
+      #boot .b-powered.on { opacity: 1; transform: none; }
+      #boot .b-skip { position: absolute; left: clamp(16px, 3.4vw, 44px); bottom: clamp(16px, 3vw, 36px); font: 400 10px / 1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.14em; color: #b9b9b3; }
+
+      /* 中央載入線 */
+      #boot .b-linewrap { position: absolute; left: 50%; top: 50%; width: 180px; height: 10px; transform: translate(-50%, -50%); }
+      #boot .b-line { position: absolute; left: 50%; top: 50%; height: 2px; width: 0; background: #b9b9b3; transform: translate(-50%, -50%); transition: width 0.45s cubic-bezier(0.6, 0, 0.2, 1); }
+      #boot .b-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0; background: #141414; transition: width 0.5s ease; }
+      #boot .b-dot { position: absolute; top: 50%; width: 4px; height: 4px; background: #141414; transform: translateY(-50%); opacity: 0; transition: opacity 0.15s, left 0.4s ease, right 0.4s ease; }
+      #boot .b-dot.l { left: 50%; }
+      #boot .b-dot.r { right: 50%; }
+      #boot .b-linewrap.dots .b-dot { opacity: 1; }
+      #boot .b-linewrap.dots .b-dot.l { left: 0; }
+      #boot .b-linewrap.dots .b-dot.r { right: 0; }
+      #boot .b-linewrap.wait .b-fill { animation: b-wait 1s steps(2, start) infinite; } /* 還沒載完時，細線閃爍 */
+      @keyframes b-wait { to { opacity: 0.25; } }
+
+      /* 方塊(四角括號) */
+      #boot .b-sq { position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%) scale(0); transition: transform 0.2s cubic-bezier(0.3, 1.6, 0.5, 1); }
+      #boot .b-sq.on { transform: translate(-50%, -50%) scale(1); }
+      #boot .b-sq i { position: absolute; width: 5px; height: 5px; border: 2px solid #141414; }
+      #boot .b-sq i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; }
+      #boot .b-sq i:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; }
+      #boot .b-sq i:nth-child(3) { left: 0; bottom: 0; border-right: 0; border-top: 0; }
+      #boot .b-sq i:nth-child(4) { right: 0; bottom: 0; border-left: 0; border-top: 0; }
+      #boot .b-sq .core { position: absolute; inset: 6px; background: #141414; }
+      #boot .b-sq.hatch .core { background: repeating-linear-gradient(45deg, #141414 0 2px, transparent 2px 4px); }
+      #boot .b-sq.hollow .core { background: transparent; border: 1px solid #6e6e69; }
+      #boot .b-sq.hollow i { opacity: 0; }
+
+      /* 歡迎區 */
+      #boot .b-center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; }
+      #boot .b-welcome { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+      #boot .b-welcome h2 { margin: 0; min-height: 1em; white-space: nowrap; font: 800 clamp(22px, 2.6vw, 38px) / 1 'Barlow Condensed', 'Noto Sans TC', sans-serif; letter-spacing: 0.14em; }
+      #boot .b-bar { display: flex; align-items: center; justify-content: center; width: 0; height: 1.3em; overflow: hidden; white-space: nowrap; background: #ffe600; border: 0 solid #141414; color: #141414; font: 800 clamp(20px, 2.3vw, 32px) / 1 'Barlow Condensed', 'Noto Sans TC', sans-serif; letter-spacing: 0.08em; text-transform: uppercase; transition: width 0.45s cubic-bezier(0.7, 0, 0.2, 1); }
+      #boot .b-bar span { display: inline-block; padding: 0 0.6em; opacity: 0; transform: translateY(60%); transition: all 0.35s ease; }
+      #boot .b-bar.text span { opacity: 1; transform: none; }
+      #boot .b-tri { display: flex; height: 5px; width: 0; transition: width 0.5s ease 0.2s; }
+      #boot .b-tri.on { width: 192px; }
+      #boot .b-tri span { flex: 1; }
+      #boot .b-tri span:nth-child(1) { background: #ff2e93; }
+      #boot .b-tri span:nth-child(2) { background: #1fe0c4; }
+      #boot .b-tri span:nth-child(3) { background: #ffe600; }
+      #boot .b-logo { width: clamp(60px, 5.6vw, 84px); margin-top: 12px; overflow: visible; }
+      #boot .b-logo .frame { fill: none; stroke: #141414; stroke-width: 12; stroke-linejoin: miter; stroke-dasharray: 1; stroke-dashoffset: 1; }
+      #boot .b-logo.draw .frame { animation: b-draw 0.9s cubic-bezier(0.6, 0, 0.25, 1) forwards; }
+      #boot .b-logo .core { fill: #141414; opacity: 0; transform-box: fill-box; transform-origin: center; transform: scale(0.2) rotate(-90deg); transition: all 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
+      #boot .b-logo.signs .core { opacity: 1; transform: none; }
+      @keyframes b-draw { to { stroke-dashoffset: 0; } }
+
+      @media (prefers-reduced-motion: reduce) { #boot, #boot * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } }
+    </style>
+  </head>
+  <body>
+    <div id="boot" aria-label="Loading" role="status">
+      <svg class="b-mark" id="bMark" viewBox="0 0 100 100"><rect x="8" y="8" width="84" height="84" /><rect x="34" y="34" width="32" height="32" style="fill: #e4e4df; stroke: none" /></svg>
+
+      <div class="b-brand" id="bBrand">
+        <span class="b-t1" id="bT1"></span>
+        <span class="b-t2">PRIVATE ARCHIVE</span>
+        <span class="b-t3">COLLECTION <b>OS</b></span>
+      </div>
+
+      <div class="b-linewrap" id="bLineWrap">
+        <div class="b-line" id="bLine"><div class="b-fill" id="bFill"></div></div>
+        <div class="b-dot l"></div><div class="b-dot r"></div>
+      </div>
+
+      <div class="b-sq" id="bSq"><i></i><i></i><i></i><i></i><div class="core"></div></div>
+
+      <div class="b-center">
+        <div class="b-welcome">
+          <h2 id="bWelcome"></h2>
+          <div class="b-bar" id="bBar"><span>TWITTER HUB</span></div>
+          <div class="b-tri" id="bTri"><span></span><span></span><span></span></div>
+          <svg class="b-logo" id="bLogo" viewBox="0 0 100 100">
+            <path class="frame" pathLength="1" d="M10,10 H90 V90 H10 Z" />
+            <rect class="core" x="36" y="36" width="28" height="28" />
+          </svg>
+        </div>
+      </div>
+
+      <div class="b-powered" id="bPowered">POWERED BY <b>TWITTER HUB</b> ━</div>
+      <div class="b-skip">CLICK TO SKIP</div>
+    </div>
+
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+
+    <script>
+      // 載入動畫流程。Vue 掛載完成後由 main.js 呼叫 window.__bootReady()；動畫放完之後如果還沒好，就停在閃爍的細線，好了才淡出。
+      ;(function () {
+        var boot = document.getElementById('boot')
+        if (!boot) return
+        var $ = function (id) { return document.getElementById(id) }
+        var root = document.documentElement
+        root.classList.add('booting')
+
+        var readyResolve
+        var ready = new Promise(function (r) { readyResolve = r })
+        window.__bootReady = function () { readyResolve() }
+        setTimeout(readyResolve, 12000) // 後端或網路出問題時也不要永遠卡在載入畫面
+
+        var seen = false
+        try { seen = sessionStorage.getItem('th_boot_seen') === '1' } catch (e) {}
+        var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches
+
+        var skip = false
+        var wait = function (ms) { return new Promise(function (r) { setTimeout(r, skip ? 0 : ms) }) }
+        boot.addEventListener('click', function () { skip = true })
+        window.addEventListener('keydown', function () { skip = true })
+
+        function remove() {
+          boot.remove()
+          root.classList.remove('booting')
+        }
+        function markSeen() { try { sessionStorage.setItem('th_boot_seen', '1') } catch (e) {} }
+
+        // 同一個分頁再次載入、或使用者要求減少動態效果：只留一條閃爍的細線，載入完成就快速淡出
+        if (seen || reduce) {
+          boot.classList.add('quick')
+          $('bLineWrap').classList.add('wait')
+          $('bLine').style.width = '110px'
+          $('bFill').style.width = '100%'
+          ready.then(function () { boot.classList.add('out'); return wait(260) }).then(function () { markSeen(); remove() })
+          return
+        }
+
+        var GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#/_'
+        // 亂碼解碼式打字
+        function scramble(el, text, dur) {
+          return new Promise(function (res) {
+            if (skip) { el.textContent = text; return res() }
+            var start = performance.now()
+            ;(function tick(now) {
+              var p = Math.min(1, (now - start) / dur)
+              var shown = Math.floor(p * text.length)
+              var out = text.slice(0, shown)
+              for (var i = shown; i < Math.min(text.length, shown + 3); i++) out += text[i] === ' ' ? ' ' : GLYPHS[(Math.random() * GLYPHS.length) | 0]
+              el.textContent = out
+              if (p < 1 && !skip) requestAnimationFrame(tick)
+              else { el.textContent = text; res() }
+            })(start)
+          })
+        }
+
+        async function play() {
+          await wait(120)
+          // 1. 左上標題 + 中央細線
+          scramble($('bT1'), 'TWITTER HUB', 420)
+          $('bLine').style.width = '40px'
+          await wait(380)
+          $('bBrand').classList.add('s2')
+          $('bMark').classList.add('on')
+          $('bLineWrap').classList.add('dots')
+          $('bLine').style.width = '70px'
+          await wait(350)
+          $('bPowered').classList.add('on')
+          $('bLine').style.width = '110px'
+          $('bFill').style.width = '100%'
+          await wait(550)
+
+          // 2. 線收縮成方塊並閃爍
+          $('bLineWrap').classList.remove('dots')
+          $('bLine').style.width = '0'
+          await wait(380)
+          $('bLineWrap').classList.add('hide')
+          $('bSq').classList.add('on')
+          await wait(220)
+          for (var i = 0; i < 3; i++) { $('bSq').classList.toggle('hatch'); await wait(70) }
+          $('bSq').classList.remove('hatch')
+          $('bSq').classList.add('hollow')
+          await wait(200)
+          $('bSq').classList.add('hide')
+
+          // 3. 黃色橫條展開 + WELCOME TO
+          var bar = $('bBar')
+          bar.style.width = '3.2em'
+          await wait(260)
+          bar.style.width = bar.firstElementChild.scrollWidth + 'px'
+          scramble($('bWelcome'), 'WELCOME TO', 380)
+          await wait(320)
+          bar.classList.add('text')
+          $('bTri').classList.add('on')
+
+          // 4. Logo 描線，再跳出中心方塊
+          await wait(150)
+          $('bLogo').classList.add('draw')
+          await wait(700)
+          $('bLogo').classList.add('signs')
+          await wait(900)
+
+          // 5. 如果頁面還沒準備好，停下來等(細線閃爍)，好了才模糊淡出
+          await Promise.race([ready, wait(0)])
+          await ready
+          boot.classList.add('out')
+          await wait(650)
+          markSeen()
+          remove()
+        }
+        play()
+      })()
+    </script>
+  </body>
+</html>

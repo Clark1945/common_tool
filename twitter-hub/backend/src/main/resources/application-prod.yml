@@ -1,0 +1,19 @@
+# 正式環境設定(SPRING_PROFILES_ACTIVE=prod)。私密值一律用環境變數給，沒給就拒絕啟動，不會用開發用的預設值。
+spring:
+  h2:
+    console:
+      enabled: false   # 資料庫管理介面等於資料庫後門，對外一定要關
+twitterhub:
+  security:
+    # 沒設 TWITTERHUB_JWT_SECRET 或 TWITTERHUB_ADMIN_PASSWORD 就啟動失敗：${...} 沒有預設值
+    jwt-secret: ${TWITTERHUB_JWT_SECRET}
+    admin-password: ${TWITTERHUB_ADMIN_PASSWORD}
+    registration-enabled: false
+    password-reset-enabled: false
+    dev-mode-password-reset: false
+    cookie-secure: true
+    allowed-origins: ${TWITTERHUB_ALLOWED_ORIGINS:https://invalid.example}
+    frontend-base-url: ${TWITTERHUB_PUBLIC_URL:https://invalid.example}
+server:
+  # 在 Cloudflare Tunnel / 反向代理後面：用它轉來的 X-Forwarded-* 判斷原始的網址與是否 HTTPS
+  forward-headers-strategy: framework

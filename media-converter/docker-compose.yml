@@ -1,0 +1,15 @@
+services:
+  media-forge:
+    build: .
+    ports:
+      - "8800:8800"
+    environment:
+      # tiny / base / small / medium / large-v3：越大越準、越慢、越吃記憶體
+      WHISPER_MODEL: small
+    volumes:
+      - ./data:/app/data          # 上傳素材、輸出成品、紀錄資料庫
+      - whisper-models:/models    # Whisper 模型快取（只需下載一次）
+    restart: unless-stopped
+
+volumes:
+  whisper-models:

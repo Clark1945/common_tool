@@ -1,0 +1,2 @@
+# shell 腳本一律用 LF，免得在 Windows 上 CRLF 化之後，拿到 Ubuntu 上跑不起來
+*.sh text eol=lf

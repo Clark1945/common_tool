@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>輸出紀錄 · Media Forge</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="rail l"><span>MF-02 // OUTPUT ARCHIVE</span></div>
+<div class="rail r"><span>ISO/IEC 14496 // MEDIA FORGE</span></div>
+
+<header class="hero"><div class="col">
+  <div class="top">
+    <a class="logo" href="/"><i></i>Media Forge</a>
+    <nav class="nav"><a href="/">工作台</a><a class="on" href="/history">紀錄</a></nav>
+  </div>
+  <div class="tag">檔案庫 <small>▤</small></div>
+  <div class="title">輸出 紀錄</div>
+  <div class="bars"><i></i><i></i></div>
+  <div class="hatch"></div>
+</div></header>
+
+<main class="col">
+  <p class="lead"><b>所有輸出都在這裡。</b>可搜尋、試播、重新命名、下載或刪除。</p>
+  <section class="panel" data-tag=">> ARCHIVE:\\OUTPUT >>"><div class="panel-in">
+    <div class="bar">
+      <input type="text" id="q" placeholder="搜尋標題或原始檔名…">
+      <div class="seg" id="seg">
+        <button class="on" data-f="">全部</button><button data-f="mp4">MP4</button><button data-f="mp3">MP3</button>
+      </div>
+    </div>
+    <div id="list"></div>
+  </div></section>
+</main>
+<footer>MEDIA FORGE // MF-02</footer>
+<script src="/static/common.js"></script>
+<script src="/static/history.js"></script>
+</body>
+</html>

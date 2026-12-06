@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "bilibili-download",
+      "runtimeExecutable": "mvn",
+      "runtimeArgs": ["-o", "spring-boot:run"],
+      "port": 8090
+    }
+  ]
+}

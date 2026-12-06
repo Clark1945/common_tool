@@ -1,0 +1,76 @@
+[Unit]
+Description=B站 UP主影片監控 + 自動下載服務
+Documentation=https://github.com/Clark1945/bilibili-download
+# 服務啟動後幾秒內就會發出第一個 API 請求，網路沒好就啟動只是白打一輪
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=bilibili
+Group=bilibili
+
+# 必須設定：程式用的是相對路徑（./data、./downloads），
+# 不指定工作目錄的話狀態檔會落在無法預期的地方，而找不到 known-videos.json
+# 就等於重建基準線 —— 那一輪會把整頁舊片當成新片。
+WorkingDirectory=/opt/bilibili-download
+
+# ── 編碼 ──────────────────────────────────────────────────────────
+# 這兩行不是可有可無的。JEP 400（Java 預設 UTF-8）是 Java 18 才有，
+# 本專案目標是 Java 17，檔名編碼仍跟隨平台預設。影片標題含 CJK 與 emoji
+# （例如「🌸绫波」「𝒹𝒾𝓉𝓉𝒾ℴ」），LANG=C 之下寫檔會亂碼甚至失敗。
+# 用 C.UTF-8 而非 zh_TW.UTF-8：前者在現代發行版一定存在，不需要先 locale-gen。
+Environment=LANG=C.UTF-8
+Environment=LC_ALL=C.UTF-8
+
+# ── 啟動 ──────────────────────────────────────────────────────────
+# -Xmx256m：實測存活資料只有約 6 MiB（見 docs/2026-08-16-一小時穩定度觀測.md §4）。
+# 不設的話預設上限是實體記憶體的 1/4，於是 GC 毫無回收動機，堆積用量會一路爬到
+# 好幾 GB 才動作 —— 功能上無害，但儀表板的記憶體數字會變得完全沒有參考價值。
+# 給 256m 有數十倍餘裕，又能讓 GC 正常運作。
+#
+# --spring.profiles.active=local：**不加的話 application-local.yml 完全不會被載入**。
+# Spring Boot 只在對應 profile 啟用時才讀 application-{profile}.yml。
+# 2026-08-16 實測確認：不帶這個參數時該檔內的設定靜默失效，設定看起來填了、
+# 實際上一直用預設值 —— yt-dlp 路徑或 Telegram token 都會這樣無聲地不生效。
+ExecStart=/usr/bin/java -Xmx256m -Dfile.encoding=UTF-8 \
+          -jar /opt/bilibili-download/bilibili-download.jar \
+          --spring.profiles.active=local
+
+# ── 重啟策略 ──────────────────────────────────────────────────────
+# on-failure 而非 always：這個服務有幾種「刻意拒絕啟動」的情況，
+# 最重要的是 known-videos.json 毀損時會拋例外中止（清空重來會讓所有舊片
+# 重新被當成新片）。那種狀況需要人來看，不是重啟能解決的。
+Restart=on-failure
+RestartSec=30s
+
+# 五分鐘內連續失敗 3 次就放棄，不要無限重啟。
+# 無限重啟迴圈的壞處不只是刷 log —— 它會讓一個「需要人處理」的問題
+# 看起來像「服務還活著」，正是整個專案最想避免的失敗模式。
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+# 關閉時給足時間：SchedulingConfig 的 awaitTerminationSeconds 是 20 秒，
+# TimeoutStopSec 必須大於它，否則排程執行緒會被硬砍。
+TimeoutStopSec=30s
+
+# ── 權限收斂 ──────────────────────────────────────────────────────
+# 這個服務會執行外部程式（yt-dlp、ffmpeg）並寫入大量檔案，
+# 出問題時的影響範圍值得先框起來。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+# ProtectSystem=strict 之下整個檔案系統唯讀，必須明確開放要寫的路徑
+ReadWritePaths=/opt/bilibili-download/data /opt/bilibili-download/downloads /opt/bilibili-download/logs
+
+# 日誌走 stdout 進 journald：journalctl -u bilibili-download -f
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

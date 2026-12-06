@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media Forge · 影音工坊</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="rail l"><span>MF-01 // LOCAL FFMPEG PIPELINE</span></div>
+<div class="rail r"><span>ISO/IEC 14496 // MEDIA FORGE</span></div>
+
+<header class="hero"><div class="col">
+  <div class="top">
+    <a class="logo" href="/"><i></i>Media Forge</a>
+    <nav class="nav"><a class="on" href="/">工作台</a><a href="/history">紀錄</a></nav>
+  </div>
+  <div class="tag">影音終端 <small>▶</small></div>
+  <div class="title">影音 工坊</div>
+  <div class="bars"><i></i><i></i></div>
+  <div class="hatch"></div>
+</div></header>
+
+<main class="col">
+  <p class="lead"><b>擷取、轉檔、上字幕。</b>檔案只在本機以 ffmpeg 處理，成品自動記錄在「紀錄」頁。</p>
+
+  <!-- 01 載入 -->
+  <section class="panel" data-tag=">> LOAD:\\SOURCE >>"><div class="panel-in">
+    <h2 class="step"><span class="no">01</span>載入素材<span class="en">LOAD</span></h2>
+    <div class="drop" id="drop">
+      <div class="ico">+</div>
+      <b>點擊或拖曳 MP4 / MP3 到這裡</b>
+      <span>也支援 mov、mkv、wav、m4a 等常見格式</span>
+    </div>
+    <input type="file" id="fileIn" accept="video/*,audio/*,.mp4,.mp3,.mkv,.mov,.wav,.m4a,.aac,.flac" hidden>
+    <div class="upbar" id="upbar"><i></i></div>
+
+    <div class="file-card" id="fileCard">
+      <div class="file-head">
+        <span class="badge" id="fBadge">MP4</span>
+        <div class="fname" id="fName"></div>
+        <button class="link" id="fReset">更換</button>
+      </div>
+      <div class="meta" id="fMeta" style="margin-bottom:10px"></div>
+      <div class="stage" id="stage"><video id="player" controls preload="metadata"></video><div class="cap" id="cap"></div></div>
+    </div>
+  </div></section>
+
+  <!-- 02 任務 -->
+  <section class="panel" id="p2" data-tag=">> SELECT:\\TASK >>" style="display:none"><div class="panel-in">
+    <h2 class="step"><span class="no">02</span>選擇任務<span class="en">TASK</span></h2>
+    <div class="tasks" id="tasks"></div>
+  </div></section>
+
+  <!-- 03 參數 -->
+  <section class="panel" id="p3" data-tag=">> CONFIG:\\PARAMS >>" style="display:none"><div class="panel-in">
+    <h2 class="step"><span class="no">03</span>設定參數<span class="en">CONFIG</span></h2>
+
+    <div class="sec" id="secTrim">
+      <h3>擷取區段</h3>
+      <div class="row2">
+        <div><label class="f">開始 START</label><input type="text" id="tStart" value="0:00.0"></div>
+        <div><label class="f">結束 END</label><input type="text" id="tEnd" value="0:00.0"></div>
+      </div>
+      <input type="range" id="rStart" min="0" max="1" step="0.1" value="0">
+      <input type="range" id="rEnd" min="0" max="1" step="0.1" value="1">
+      <div class="btns">
+        <button class="btn alt sm" id="setStart">⇤ 開始＝目前播放</button>
+        <button class="btn alt sm" id="setEnd">⇥ 結束＝目前播放</button>
+        <button class="btn alt sm" id="playSel">▶ 試播選取段</button>
+      </div>
+      <p class="hint" id="trimInfo"></p>
+    </div>
+
+    <div class="sec" id="secFade">
+      <h3>淡出效果</h3>
+      <label class="chk" style="margin-top:0"><input type="checkbox" id="fadeOn"> 結尾音樂淡出</label>
+      <div class="row2" id="fadeCfg" style="margin-top:10px;display:none">
+        <div><label class="f">淡出秒數 SEC</label><input type="number" id="fadeSec" value="2" min="0.5" max="30" step="0.5"></div>
+        <div style="display:flex;align-items:end"><label class="chk" id="fadeVidRow" style="margin:0 0 8px"><input type="checkbox" id="fadeVid"> 畫面同步淡出到黑</label></div>
+      </div>
+      <p class="hint">從輸出結尾往前算：例如 2 秒，就是最後 2 秒音量漸漸降到 0。</p>
+    </div>
+
+    <div class="sec" id="secImage">
+      <h3 id="imgTitle">圖片</h3>
+      <div class="pick">
+        <button class="btn alt sm" id="imgBtn">選擇圖片</button>
+        <img id="imgPrev" alt="">
+        <span class="meta" id="imgName">尚未選擇</span>
+        <button class="link" id="imgClear" style="display:none">移除</button>
+      </div>
+      <input type="file" id="imgIn" accept="image/*" hidden>
+      <p class="hint" id="imgHint"></p>
+    </div>
+
+    <div class="sec" id="secSubs">
+      <h3>字幕</h3>
+      <label class="chk"><input type="checkbox" id="karaoke"> 逐字字幕（唱到哪、亮到哪，依字數分配時間）</label>
+      <div class="row2" style="margin-top:10px">
+        <div><label class="f">位置</label><select id="subPos"><option value="bottom">下方</option><option value="middle">中間</option><option value="top">上方</option></select></div>
+        <div><label class="f">大小</label><select id="subSize"><option value="s">小</option><option value="m" selected>中</option><option value="l">大</option></select></div>
+      </div>
+      <div id="asrBox" style="margin-top:12px;display:none">
+        <label class="f">🎙 自動辨識（Whisper）· 語言</label>
+        <div style="display:flex;gap:8px;align-items:stretch">
+          <select id="asrLang" style="margin-top:4px"><option value="zh">中文</option><option value="en">English</option><option value="ja">日本語</option><option value="auto">自動偵測</option></select>
+          <button class="btn sm" id="asrGo" style="white-space:nowrap">自動產生字幕</button>
+        </div>
+        <div class="prog" id="asrProg" style="display:none;margin-top:8px;height:12px"><i></i></div>
+        <p class="hint" id="asrHint">依「擷取區段」範圍辨識；結果會加入下方字幕列，可再手動修改。第一次使用需下載模型。</p>
+      </div>
+      <div class="subs" id="subs"></div>
+      <div class="btns">
+        <button class="btn sm" id="addSub">＋ 新增字幕（從目前播放時間）</button>
+        <button class="btn alt sm" id="srtBtn">匯入 SRT</button>
+        <button class="btn alt sm" id="clearSubs">清空</button>
+      </div>
+      <input type="file" id="srtIn" accept=".srt,.vtt,text/plain" hidden>
+      <details class="bulk">
+        <summary>批次貼上文字（一行一句，自動平均分配時間）</summary>
+        <textarea id="bulkText" placeholder="第一句歌詞&#10;第二句歌詞&#10;…"></textarea>
+        <p class="hint">時間會按字數比例，分配到上方「擷取區段」（沒有該區塊時為整段素材）。</p>
+        <div class="btns"><button class="btn sm" id="bulkGo">產生字幕列</button></div>
+      </details>
+    </div>
+
+    <div class="sec">
+      <h3>輸出名稱（可略）</h3>
+      <input type="text" id="title" placeholder="預設：檔名・任務">
+    </div>
+  </div></section>
+
+  <!-- 04 輸出 -->
+  <section class="panel" id="p4" data-tag=">> EXPORT:\\RENDER >>" style="display:none"><div class="panel-in">
+    <h2 class="step"><span class="no">04</span>開始輸出<span class="en">EXPORT</span></h2>
+    <button class="btn go" id="go">▶ 開始輸出</button>
+    <div class="job" id="job">
+      <div class="st"><span id="jobTxt">處理中…</span><span id="jobPct">0%</span></div>
+      <div class="prog" id="prog"><i></i></div>
+      <div class="btns"><button class="btn alt sm" id="cancel">取消</button></div>
+    </div>
+    <div class="err" id="err"></div>
+    <div class="result" id="result">
+      <div id="resMedia"></div>
+      <div class="btns">
+        <a class="btn" id="resDl" href="#">⬇ 下載</a>
+        <a class="btn alt" href="/history">前往紀錄頁</a>
+      </div>
+    </div>
+  </div></section>
+</main>
+<footer>MEDIA FORGE // MF-01</footer>
+<script src="/static/common.js"></script>
+<script src="/static/studio.js"></script>
+</body>
+</html>

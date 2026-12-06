@@ -1,0 +1,45 @@
+# Twitter匯流排 部署：後端 + 網頁入口(nginx) + Cloudflare Tunnel
+# 用法：複製 .env.example 成 .env 填好 → docker compose up -d --build
+#
+# 隧道有三種接法(DEPLOY.md「隧道怎麼接」)：
+#   A. 伺服器上已經有 cloudflared 容器：加上 docker-compose.shared-tunnel.yml，讓 web 加入它的網路
+#   B. 伺服器上的 cloudflared 在主機上(systemd)或在別的網路：用 WEB_PORT 把 web 開在主機的埠，隧道指到 localhost:埠
+#   C. 沒有現成的隧道：加 --profile own-tunnel，由這份 compose 自己起一個 cloudflared
+# 詳細步驟(含 Cloudflare 設定、資料搬遷、備份)見 DEPLOY.md
+name: twitterhub
+
+services:
+  backend:
+    build: ../backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Asia/Taipei
+    volumes:
+      - ./data/db:/app/data      # 資料庫(H2 檔案)
+      - ./data/media:/media      # 下載的圖片
+    # 不對外開埠：只有同一個 compose 網路裡的 web 連得到
+    expose:
+      - "8080"
+
+  web:
+    build: ../frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    # 只綁在本機 127.0.0.1，給你在這台機器上直接開 http://localhost:8088 檢查用；
+    # 外面的人只能透過 Cloudflare Tunnel 進來
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8088}:80"
+
+  # 選用：只有加 --profile own-tunnel 才會起(伺服器上沒有現成的隧道時)
+  cloudflared:
+    profiles: ["own-tunnel"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on:
+      - web
+    command: tunnel --no-autoupdate run
+    environment:
+      # 在 Cloudflare Zero Trust 後台建立 Tunnel 後取得的 token，填在 .env
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
