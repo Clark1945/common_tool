@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -65,15 +66,28 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	f := &Fetcher{db: db, tdx: NewTDX(os.Getenv("TDX_CLIENT_ID"), os.Getenv("TDX_CLIENT_SECRET"))}
+	retain, err := strconv.Atoi(getenv("RETAIN_DAYS", "7"))
+	if err != nil || retain < 1 {
+		log.Fatal("RETAIN_DAYS 必須是 1 以上的整數")
+	}
+	f := &Fetcher{db: db, tdx: NewTDX(os.Getenv("TDX_CLIENT_ID"), os.Getenv("TDX_CLIENT_SECRET")), retainDays: retain}
 	go f.Run(ctx, interval)
 
-	srv := &http.Server{Addr: ":" + getenv("PORT", "8900"), Handler: (&API{db: db}).Routes()}
+	// LISTEN_ADDR 正式環境建議設 127.0.0.1:8900，只讓同機的反向代理（Caddy）連進來
+	addr := getenv("LISTEN_ADDR", ":"+getenv("PORT", "8900"))
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           (&API{db: db}).Routes(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	go func() {
 		<-ctx.Done()
 		srv.Shutdown(context.Background())
 	}()
-	log.Printf("API 啟動於 %s，每 %s 抓一次 TDX", srv.Addr, interval)
+	log.Printf("API 啟動於 %s，每 %s 抓一次 TDX，保留 %d 天", srv.Addr, interval, retain)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

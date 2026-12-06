@@ -1,11 +1,15 @@
 <script setup>
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import StationPicker from './StationPicker.vue'
+import Pager from './Pager.vue'
 
 /* ---------- 全部車次 ---------- */
 const q = ref('')
 const onlyDelayed = ref(false)
+const PAGE_SIZE = 10
 const trains = ref([])
+const trainTotal = ref(0)
+const trainPage = ref(1)
 const status = ref(null)
 const error = ref('')
 const open = ref(null)
@@ -20,6 +24,8 @@ const nowD = new Date()
 const after = ref(String(nowD.getHours()).padStart(2, '0') + ':' + String(nowD.getMinutes()).padStart(2, '0'))
 const trip = ref(null) // null = 還沒查
 const tripErr = ref('')
+const tripPage = ref(1)
+const tripRows = computed(() => (trip.value ?? []).slice((tripPage.value - 1) * PAGE_SIZE, tripPage.value * PAGE_SIZE))
 const searchId = ref(0) // 每次查詢遞增，讓結果列重播進場動畫
 
 async function getJSON(url) {
@@ -34,7 +40,8 @@ async function searchTrip(replay = true) {
   try {
     const p = new URLSearchParams({ from: from.value, to: to.value, after: after.value })
     trip.value = await getJSON('/api/trip?' + p)
-    if (replay) searchId.value++
+    if (replay) { searchId.value++; tripPage.value = 1 }
+    else tripPage.value = Math.min(tripPage.value, Math.max(1, Math.ceil(trip.value.length / PAGE_SIZE)))
   } catch (e) { tripErr.value = e.message; trip.value = null }
 }
 function swap() {
@@ -44,8 +51,12 @@ function swap() {
 
 async function load() {
   try {
-    const p = new URLSearchParams({ q: q.value.trim(), delayed: onlyDelayed.value ? '1' : '0' })
-    ;[trains.value, status.value] = await Promise.all([getJSON('/api/trains?' + p), getJSON('/api/status')])
+    const p = new URLSearchParams({ q: q.value.trim(), delayed: onlyDelayed.value ? '1' : '0', page: trainPage.value, size: PAGE_SIZE })
+    const [res, st] = await Promise.all([getJSON('/api/trains?' + p), getJSON('/api/status')])
+    trains.value = res.items
+    trainTotal.value = res.total
+    trainPage.value = res.page // 伺服器會把超出範圍的頁數拉回最後一頁
+    status.value = st
     error.value = ''
     if (trip.value) searchTrip(false)
     if (open.value) detail.value = await getJSON('/api/trains/' + open.value).catch(() => null)
@@ -78,7 +89,8 @@ function st(t) {
 }
 const fmtTime = (s) => (s ? new Date(s).toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' }) : '—')
 
-watch([q, onlyDelayed], () => { clearTimeout(debounce); debounce = setTimeout(load, 250) })
+watch([q, onlyDelayed], () => { trainPage.value = 1; open.value = null; detail.value = null; clearTimeout(debounce); debounce = setTimeout(load, 250) })
+function goTrainPage(n) { trainPage.value = n; open.value = null; detail.value = null; load() }
 onMounted(() => {
   getJSON('/api/stations').then((v) => (groups.value = v)).catch(() => {})
   load()
@@ -126,7 +138,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(debounce) })
         </div>
 
         <ul v-if="trip.length" class="list" :key="searchId">
-          <li v-for="(t, i) in trip" :key="t.trainNo" class="trip" :style="{ '--i': Math.min(i, 10) }">
+          <li v-for="(t, i) in tripRows" :key="t.trainNo" class="trip" :style="{ '--i': Math.min(i, 10) }">
             <div class="clock">
               <strong>{{ t.dep }}</strong>
               <small v-if="t.delayMin > 0" class="eta">預計 {{ plus(t.dep, t.delayMin) }}</small>
@@ -146,6 +158,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(debounce) })
             <span class="st" :class="st(t).cls" :title="st(t).tip"><i></i>{{ st(t).label }}</span>
           </li>
         </ul>
+        <Pager v-if="trip.length" v-model:page="tripPage" :total="trip.length" :size="PAGE_SIZE" />
         <p v-else class="empty">{{ after }} 之後沒有從 {{ from }} 直達 {{ to }} 的班次。調早一點的時間再試一次。</p>
       </section>
       <section v-else class="card hintCard">
@@ -167,7 +180,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(debounce) })
 
         <div class="card">
           <p v-if="status && !status.trains" class="empty">時刻表還沒有資料。確認 .env 已填入 TDX 金鑰，後端啟動後會立刻抓一次。</p>
-          <p v-else-if="status && !trains.length" class="empty">沒有符合的車次。換個關鍵字，或取消「只看誤點」。</p>
+          <p v-else-if="status && !trainTotal" class="empty">沒有符合的車次。換個關鍵字，或取消「只看誤點」。</p>
           <ul v-else class="list">
             <template v-for="t in trains" :key="t.trainNo">
               <li class="row" tabindex="0" role="button" :aria-expanded="open === t.trainNo"
@@ -187,6 +200,7 @@ onUnmounted(() => { clearInterval(timer); clearTimeout(debounce) })
               </li>
             </template>
           </ul>
+          <Pager :page="trainPage" :total="trainTotal" :size="PAGE_SIZE" @update:page="goTrainPage" />
         </div>
       </section>
     </main>

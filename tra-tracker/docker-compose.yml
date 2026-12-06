@@ -5,10 +5,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: tra
-      POSTGRES_PASSWORD: tra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tra}   # 正式環境務必在 .env 設強密碼
       POSTGRES_DB: tra
     ports:
-      - "5436:5432"
+      - "127.0.0.1:5436:5432"                        # 只綁本機，不對外開放
     volumes:
       - tra-data:/var/lib/postgresql/data
 volumes:

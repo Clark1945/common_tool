@@ -19,8 +19,9 @@ func init() {
 func today() string { return time.Now().In(tw).Format("2006-01-02") }
 
 type Fetcher struct {
-	db  *pgxpool.Pool
-	tdx *TDX
+	db         *pgxpool.Pool
+	tdx        *TDX
+	retainDays int // 時刻表、誤點、抓取紀錄保留幾天
 }
 
 // Run 啟動後立刻抓一次，之後每 interval 抓一次。
@@ -49,6 +50,7 @@ func (f *Fetcher) tick(ctx context.Context) {
 	} else {
 		log.Printf("抓取完成：時刻表 %d 班（本次新寫入）、誤點資料 %d 筆", ttN, dN)
 	}
+	f.cleanup(ctx)
 	_, e := f.db.Exec(ctx, `INSERT INTO fetch_log(ok,timetable_n,delay_n,message) VALUES($1,$2,$3,$4)`,
 		err == nil, ttN, dN, msg)
 	if e != nil {
@@ -146,4 +148,27 @@ func (f *Fetcher) saveTimetable(ctx context.Context, d string, tts []Timetable) 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// cleanup 刪掉超過保留天數的舊資料（每次抓取後執行，刪不到東西時幾乎沒成本）。
+func (f *Fetcher) cleanup(ctx context.Context) {
+	cutoff := time.Now().In(tw).AddDate(0, 0, -f.retainDays).Format("2006-01-02")
+	var n int64
+	for _, q := range []string{
+		`DELETE FROM train_delay WHERE train_date < $1`,
+		`DELETE FROM train_timetable WHERE train_date < $1`,
+	} {
+		if tag, err := f.db.Exec(ctx, q, cutoff); err != nil {
+			log.Printf("清理舊資料失敗: %v", err)
+			return
+		} else {
+			n += tag.RowsAffected()
+		}
+	}
+	if tag, err := f.db.Exec(ctx, `DELETE FROM fetch_log WHERE fetched_at < $1::date`, cutoff); err == nil {
+		n += tag.RowsAffected()
+	}
+	if n > 0 {
+		log.Printf("清理 %s 之前的舊資料 %d 筆", cutoff, n)
+	}
 }

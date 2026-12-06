@@ -1,9 +1,17 @@
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"sort"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,7 +27,7 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/status", a.status)
 	mux.HandleFunc("GET /api/stations", a.stations)
 	mux.HandleFunc("GET /api/trip", a.trip)
-	return mux
+	return guardMiddleware(limitMiddleware(gzipMiddleware(mux)))
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -39,34 +47,58 @@ type trainRow struct {
 	Stops        []Stop     `json:"stops,omitempty"`
 }
 
-// GET /api/trains?q=臺北&delayed=1
+type trainPage struct {
+	Items []trainRow `json:"items"`
+	Total int        `json:"total"`
+	Page  int        `json:"page"`
+	Size  int        `json:"size"`
+}
+
+// GET /api/trains?q=臺北&delayed=1&page=1&size=10
 // q 可以是車次、起訖站或任一停靠站名稱
 func (a *API) list(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len([]rune(q)) > 30 {
+		writeJSON(w, 400, map[string]string{"error": "關鍵字太長"})
+		return
+	}
 	onlyDelayed := r.URL.Query().Get("delayed") == "1"
-	rows, err := a.db.Query(r.Context(), `
-		SELECT t.train_no, t.train_type, t.start_station, t.end_station, t.depart_time, d.delay_min, d.fetched_at
+	size := intParam(r, "size", defaultPageSize, 1, 50)
+	page := intParam(r, "page", 1, 1, 100000)
+
+	const from = `
 		FROM train_timetable t
 		LEFT JOIN train_delay d ON d.train_date=t.train_date AND d.train_no=t.train_no
 		WHERE t.train_date=$1
 		  AND ($2='' OR t.train_no=$2 OR t.start_station ILIKE '%'||$2||'%'
 		       OR t.end_station ILIKE '%'||$2||'%' OR t.stops::text ILIKE '%'||$2||'%')
-		  AND (NOT $3 OR d.delay_min > 0)
+		  AND (NOT $3 OR d.delay_min > 0)`
+
+	var total int
+	if err := a.db.QueryRow(r.Context(), `SELECT count(*) `+from, today(), q, onlyDelayed).Scan(&total); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	if last := (total + size - 1) / size; last > 0 && page > last { // 資料變少時，落在最後一頁
+		page = last
+	}
+	rows, err := a.db.Query(r.Context(), `
+		SELECT t.train_no, t.train_type, t.start_station, t.end_station, t.depart_time, d.delay_min, d.fetched_at `+from+`
 		ORDER BY t.depart_time, t.train_no
-		LIMIT 300`, today(), q, onlyDelayed)
+		LIMIT $4 OFFSET $5`, today(), q, onlyDelayed, size, (page-1)*size)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 	defer rows.Close()
-	out := []trainRow{}
+	out := trainPage{Items: []trainRow{}, Total: total, Page: page, Size: size}
 	for rows.Next() {
 		var t trainRow
 		if err := rows.Scan(&t.TrainNo, &t.TrainType, &t.StartStation, &t.EndStation, &t.DepartTime, &t.DelayMin, &t.FetchedAt); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		out = append(out, t)
+		out.Items = append(out.Items, t)
 	}
 	writeJSON(w, 200, out)
 }
@@ -202,4 +234,150 @@ func (a *API) trip(w http.ResponseWriter, r *http.Request) {
 		out = append(out, t)
 	}
 	writeJSON(w, 200, out)
+}
+
+// ---------- gzip ----------
+
+var gzPool = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
+
+type gzipWriter struct {
+	http.ResponseWriter
+	zw *gzip.Writer
+}
+
+func (g *gzipWriter) Write(b []byte) (int, error) { return g.zw.Write(b) }
+
+// gzipMiddleware 對客戶端有送 Accept-Encoding: gzip 的請求壓縮回應。
+func gzipMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		zw := gzPool.Get().(*gzip.Writer)
+		zw.Reset(w)
+		defer func() { zw.Close(); gzPool.Put(zw) }()
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		w.Header().Del("Content-Length")
+		next.ServeHTTP(&gzipWriter{ResponseWriter: w, zw: zw}, r)
+	})
+}
+
+// ---------- 分頁 ----------
+
+const defaultPageSize = 10
+
+func intParam(r *http.Request, key string, def, min, max int) int {
+	n, err := strconv.Atoi(r.URL.Query().Get(key))
+	if err != nil || n < min {
+		return def
+	}
+	if n > max {
+		return max
+	}
+	return n
+}
+
+// ---------- 每個 IP 的簡易限流 ----------
+
+const (
+	rateLimit  = 120 // 每個視窗最多幾次請求
+	rateWindow = time.Minute
+)
+
+type ipCount struct {
+	n     int
+	reset time.Time
+}
+
+var (
+	rateMu   sync.Mutex
+	rateByIP = map[string]*ipCount{}
+)
+
+// clientIP 在 Caddy 後面時取 X-Forwarded-For 的第一個位址；後端請只綁 127.0.0.1，避免被偽造。
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		return strings.TrimSpace(strings.Split(xff, ",")[0])
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func limitMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip, now := clientIP(r), time.Now()
+		rateMu.Lock()
+		c := rateByIP[ip]
+		if c == nil || now.After(c.reset) {
+			if len(rateByIP) > 10000 { // 避免表無限長大
+				rateByIP = map[string]*ipCount{}
+			}
+			c = &ipCount{reset: now.Add(rateWindow)}
+			rateByIP[ip] = c
+		}
+		c.n++
+		over := c.n > rateLimit
+		rateMu.Unlock()
+		if over {
+			w.Header().Set("Retry-After", "60")
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "請求太頻繁，請稍後再試"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// ---------- 只允許本站前端的瀏覽器請求 ----------
+//
+// 這擋得住「別的網站」從使用者的瀏覽器呼叫 API，以及不帶瀏覽器標頭的腳本（STRICT 模式）；
+// 擋不住刻意偽造標頭的人（curl -H 就能偽造）。真正的存取控制要靠登入、Caddy basic auth 或 IP 白名單。
+
+var (
+	allowedOrigins = splitCSV(os.Getenv("ALLOWED_ORIGINS")) // 額外允許的來源，例如 https://tra.example.com
+	strictBrowser  = os.Getenv("STRICT_BROWSER_ONLY") == "1"
+)
+
+func splitCSV(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, strings.TrimRight(v, "/"))
+		}
+	}
+	return out
+}
+
+func originAllowed(origin, host string) bool {
+	for _, o := range allowedOrigins {
+		if o == origin {
+			return true
+		}
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == host // 與本站同網域
+}
+
+func guardMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deny := func(msg string) { writeJSON(w, http.StatusForbidden, map[string]string{"error": msg}) }
+		site := r.Header.Get("Sec-Fetch-Site") // 瀏覽器自動帶：same-origin / same-site / cross-site / none
+		if origin := r.Header.Get("Origin"); origin != "" && !originAllowed(origin, r.Host) {
+			deny("不允許的來源")
+			return
+		}
+		if site == "cross-site" && !originAllowed(r.Header.Get("Origin"), r.Host) {
+			deny("不允許跨站請求")
+			return
+		}
+		if strictBrowser && site == "" {
+			deny("只接受來自網頁的請求")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

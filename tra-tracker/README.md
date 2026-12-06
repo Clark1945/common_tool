@@ -9,7 +9,7 @@
 ## 功能
 
 - 起訖站查詢：出發、抵達、時間與查詢在同一行完成。車站用雙層選單挑選（左欄縣市、右欄該縣市車站），也可以直接輸入站名搜尋；列出該時間之後的直達車次、發車／抵達時間、預計時間與誤點狀態，可一鍵對調起訖站
-- 全部車次：以車次或站名搜尋，可只看誤點，點開看各站時刻
+- 全部車次：以車次或站名搜尋，可只看誤點，點開看各站時刻；一頁 10 筆，附分頁
 - 頁面每 60 秒自動更新，頂端顯示最後抓取時間與統計
 
 狀態標籤：
@@ -68,15 +68,29 @@ TDX API ──每 5 分鐘──▶ Go fetcher ──▶ PostgreSQL ◀── Go
 | 變數 | 預設 | 說明 |
 | --- | --- | --- |
 | `TDX_CLIENT_ID` / `TDX_CLIENT_SECRET` | 無 | TDX API 金鑰（必填） |
-| `DATABASE_URL` | `postgres://tra:tra@localhost:5436/tra` | 資料庫連線 |
+| `POSTGRES_PASSWORD` | `tra` | 資料庫密碼，只在第一次建立資料庫時生效；正式環境請改強密碼 |
+| `DATABASE_URL` | `postgres://tra:tra@localhost:5436/tra` | 資料庫連線，密碼要與上面一致 |
 | `PORT` | `8900` | 後端 port |
+| `LISTEN_ADDR` | `:PORT` | 後端監聽位址；正式環境建議 `127.0.0.1:8900`，只讓同機的反向代理連入 |
 | `INTERVAL` | `5m` | 抓取間隔（Go duration 格式） |
+| `RETAIN_DAYS` | `7` | 時刻表、誤點、抓取紀錄的保留天數，超過的每次抓取後自動刪除 |
+| `ALLOWED_ORIGINS` | 無 | 額外允許的前端來源（逗號分隔） |
+| `STRICT_BROWSER_ONLY` | 關 | 設 `1` 時拒絕沒有瀏覽器標頭的請求（例如直接 curl） |
+
+## 安全與流量
+
+- 資料庫容器只綁 `127.0.0.1:5436`，不對外開放
+- 後端對每個 IP 限流（每分鐘 120 次，超過回 429），搜尋關鍵字限 30 字，並設有伺服器逾時
+- 後端一律拒絕跨站（`Sec-Fetch-Site: cross-site`）與 `Origin` 不符的請求，避免別的網站從使用者的瀏覽器呼叫 API
+- 回應會 gzip 壓縮；列表分頁，每分鐘自動更新一次約 1 KB，一個分頁開一個月約數十 MB
+- 注意：這些擋不住刻意偽造標頭的人，網頁前端能呼叫的 API，別人也能用腳本呼叫。要限制使用者請加登入、Caddy basic auth 或 IP 白名單
+- 部署時 `.env` 請設權限 600，金鑰與密碼不要放進 git 或 image
 
 ## API
 
 | 路徑 | 說明 |
 | --- | --- |
-| `GET /api/trains?q=臺北&delayed=1` | 今日車次；`q` 可為車次、起訖站或停靠站，`delayed=1` 只看誤點（最多 300 筆） |
+| `GET /api/trains?q=臺北&delayed=1&page=1&size=10` | 今日車次（分頁，`size` 預設 10、最大 50）；`q` 可為車次、起訖站或停靠站，`delayed=1` 只看誤點；回傳 `{items, total, page, size}` |
 | `GET /api/trains/{no}` | 單一車次，含各站時刻 |
 | `GET /api/trip?from=臺北&to=臺中&after=14:30` | 起訖站查詢：先停起站、後停訖站，且起站發車時間不早於 `after` |
 | `GET /api/stations` | 今日有停靠的車站，依縣市分組（北到南）：`[{county, stations[]}]` |
