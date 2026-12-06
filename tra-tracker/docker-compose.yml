@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:16
+    container_name: tra-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tra
+      POSTGRES_PASSWORD: tra
+      POSTGRES_DB: tra
+    ports:
+      - "5436:5432"
+    volumes:
+      - tra-data:/var/lib/postgresql/data
+volumes:
+  tra-data:
