@@ -25,3 +25,9 @@ CREATE TABLE IF NOT EXISTS fetch_log (
     delay_n     int         NOT NULL DEFAULT 0,
     message     text        NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS station (
+    name       text PRIMARY KEY,
+    station_id text NOT NULL,
+    county     text NOT NULL            -- 縣市，由站址取前三個字
+);

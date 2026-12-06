@@ -59,6 +59,21 @@ func (f *Fetcher) tick(ctx context.Context) {
 func (f *Fetcher) fetch(ctx context.Context) (ttN, dN int, err error) {
 	d := today()
 
+	// 車站與縣市對照只在表是空的時候抓（失敗不影響主流程）
+	var nSt int
+	f.db.QueryRow(ctx, `SELECT count(*) FROM station`).Scan(&nSt)
+	if nSt == 0 {
+		if sts, e := f.tdx.Stations(ctx); e != nil {
+			log.Printf("抓車站資料失敗（縣市分組暫不可用）: %v", e)
+		} else {
+			for _, s := range sts {
+				f.db.Exec(ctx, `INSERT INTO station(name,station_id,county) VALUES($1,$2,$3) ON CONFLICT (name) DO NOTHING`,
+					s.Name, s.ID, s.County)
+			}
+			log.Printf("車站資料 %d 筆", len(sts))
+		}
+	}
+
 	// 今天的時刻表只抓一次（表是空的才抓）
 	var have int
 	if err = f.db.QueryRow(ctx, `SELECT count(*) FROM train_timetable WHERE train_date=$1`, d).Scan(&have); err != nil {

@@ -181,3 +181,48 @@ func (t *TDX) LiveDelays(ctx context.Context) ([]Delay, error) {
 	}
 	return out, nil
 }
+
+// ---------- 車站（縣市分組用）(v3) ----------
+
+type StationInfo struct {
+	ID, Name, County string
+}
+
+func (t *TDX) Stations(ctx context.Context) ([]StationInfo, error) {
+	body, err := t.get(ctx, "/v3/Rail/TRA/Station?$format=JSON")
+	if err != nil {
+		return nil, err
+	}
+	type item struct {
+		StationID      string
+		StationName    zhName
+		StationAddress string
+	}
+	var items []item
+	if strings.HasPrefix(strings.TrimSpace(string(body)), "[") {
+		err = json.Unmarshal(body, &items)
+	} else {
+		var wrap struct{ Stations []item }
+		err = json.Unmarshal(body, &wrap)
+		items = wrap.Stations
+	}
+	if err != nil {
+		return nil, fmt.Errorf("解析車站資料失敗: %w", err)
+	}
+	out := make([]StationInfo, 0, len(items))
+	for _, i := range items {
+		out = append(out, StationInfo{i.StationID, i.StationName.Zh, countyOf(i.StationAddress)})
+	}
+	return out, nil
+}
+
+// countyOf 去掉郵遞區號後，取站址開頭的「○○市／縣」，台→臺；取不到回「其他」。
+func countyOf(addr string) string {
+	addr = strings.TrimLeft(strings.TrimSpace(addr), "0123456789") // 站址開頭是郵遞區號，如 "203001基隆市…"
+	addr = strings.ReplaceAll(addr, "台", "臺")
+	r := []rune(addr)
+	if len(r) >= 3 && (r[2] == '市' || r[2] == '縣') {
+		return string(r[:3])
+	}
+	return "其他"
+}

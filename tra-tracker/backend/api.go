@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -107,20 +108,53 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s)
 }
 
+// 縣市由北到南的顯示順序；沒列到的接在後面
+var countyOrder = []string{"基隆市", "臺北市", "新北市", "桃園市", "新竹市", "新竹縣", "苗栗縣", "臺中市", "彰化縣",
+	"南投縣", "雲林縣", "嘉義市", "嘉義縣", "臺南市", "高雄市", "屏東縣", "宜蘭縣", "花蓮縣", "臺東縣"}
+
+type countyGroup struct {
+	County   string   `json:"county"`
+	Stations []string `json:"stations"`
+}
+
+// 今日有停靠的車站，依縣市分組；站址對不到縣市的歸「其他」
 func (a *API) stations(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.Query(r.Context(), `
-		SELECT DISTINCT s->>'station' FROM train_timetable t, jsonb_array_elements(t.stops) s
-		WHERE t.train_date=$1 ORDER BY 1`, today())
+		SELECT COALESCE(st.county,'其他'), n.name
+		FROM (SELECT DISTINCT s->>'station' AS name FROM train_timetable t, jsonb_array_elements(t.stops) s
+		      WHERE t.train_date=$1) n
+		LEFT JOIN station st ON st.name=n.name
+		ORDER BY COALESCE(st.station_id,'~'), n.name`, today())
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 	defer rows.Close()
-	out := []string{}
+	by := map[string][]string{}
 	for rows.Next() {
-		var n string
-		rows.Scan(&n)
-		out = append(out, n)
+		var c, n string
+		rows.Scan(&c, &n)
+		by[c] = append(by[c], n)
+	}
+	out := []countyGroup{}
+	for _, c := range countyOrder {
+		if v, ok := by[c]; ok {
+			out = append(out, countyGroup{c, v})
+			delete(by, c)
+		}
+	}
+	rest := make([]string, 0, len(by))
+	for c := range by {
+		rest = append(rest, c)
+	}
+	sort.Slice(rest, func(i, j int) bool { // 「其他」排最後
+		if (rest[i] == "其他") != (rest[j] == "其他") {
+			return rest[j] == "其他"
+		}
+		return rest[i] < rest[j]
+	})
+	for _, c := range rest {
+		out = append(out, countyGroup{c, by[c]})
 	}
 	writeJSON(w, 200, out)
 }
